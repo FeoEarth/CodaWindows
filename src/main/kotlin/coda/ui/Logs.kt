@@ -158,6 +158,7 @@ private val reasons = mapOf(
     "service-unavailable" to "音源服务暂时不可用",
     "auth-required" to "需要登录", "browser-unavailable" to "网页组件不可用", "unsupported" to "不支持此操作",
     "permission-denied" to "未获授权", "runtime-lost" to "插件进程已退出", "missing-file" to "找不到文件",
+    "lx-catalog-required" to "缺少可供 LX 匹配的曲库",
 ) + coda.plugins.LxIssue.entries.associate { it.code to it.description }
 
 private fun DiagnosticEntry.description(): String {

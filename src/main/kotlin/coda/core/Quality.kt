@@ -23,10 +23,12 @@ internal fun qualityRank(value: String) = when (val tier = qualityLevel(value)) 
     else -> qualityLabels.keys.indexOf(tier)
 }
 enum class QualityGroup { Local, Original, Platform, Custom }
+internal const val LX_RACE_PREFERENCE = "lxStaggeredRace"
 internal class RecordingUnavailable(val alternatives: List<Song> = emptyList()) : IllegalArgumentException("没有唯一匹配的录音") {
     val ambiguous get() = alternatives.size > 1
 }
 internal class AudioDurationMismatch : IllegalArgumentException("音频时长不符")
+internal class LxCatalogRequired : IllegalStateException("缺少可供 LX 匹配的曲库")
 
 // Android PlaybackDuration.matches. Allow a few seconds of silence
 // between releases, but cap the difference even for long recordings.

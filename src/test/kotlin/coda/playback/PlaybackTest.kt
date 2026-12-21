@@ -324,6 +324,28 @@ class PlaybackTest {
         }
     }
 
+    @Test fun anUnresolvedLookupKeepsTheCurrentSlotWithoutSkippingOrRepeatingTheRace() {
+        val attempts = ConcurrentLinkedQueue<String>()
+        val source = object : Resolver {
+            override fun retryResolution() = false
+            override suspend fun resolve(song: Song, selection: Selection, refresh: Boolean): Stream {
+                attempts.add(song.id)
+                if (song.sourceId == "qishui") throw LxCatalogRequired()
+                throw java.net.SocketTimeoutException()
+            }
+        }
+        player(source = source).use { d ->
+            for ((platform,hint) in listOf("qq" to "超时","qishui" to "自动跨源匹配")) {
+                attempts.clear()
+                val songs = List(3) { Song(platform,"$it","在线歌曲") }
+                d.play(songs)
+                waitFor("lookup $platform") { d.state.value.error?.contains(hint) == true && !d.state.value.playing }
+                assertEquals(songs.first(),d.state.value.song)
+                assertEquals(listOf("0"),attempts.toList())
+            }
+        }
+    }
+
     @Test fun automaticFailureSkipsAtMostOnePassAndStopsAtFiveConsecutiveSlots() {
         val attempts = ConcurrentLinkedQueue<String>()
         val source = Resolver { song, _, _ -> attempts.add(song.id); error("private path") }

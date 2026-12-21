@@ -12,14 +12,25 @@ import java.util.concurrent.ConcurrentHashMap
 
 private const val AUDIO = "playback.audio@1"
 private val qualityNames = qualityLabels
-private fun Gateway.accepts(song: Song) = song.installation.isBlank() ||
-    host.list().any { it.owns(song.sourceId) && it.installation == song.installation }
+
+// A saved public recording can outlive its catalog. Only an active, matching
+// installation can receive the original wire object or authorize downloads.
+private enum class PlaybackOrigin { Current, PublicOnly }
+
+private fun Gateway.playbackOrigin(song: Song): PlaybackOrigin? {
+    val owner = host.list().firstOrNull { it.owns(song.sourceId) }
+        ?: return if (song.publicRecording()) PlaybackOrigin.PublicOnly else null
+    if (song.installation.isNotBlank() && song.installation != owner.installation) return null
+    if (song.accountId.isNotEmpty() && song.accountId != owner.active(song.sourceId)) return null
+    return PlaybackOrigin.Current
+}
 
 internal suspend fun Gateway.tiers(song: Song): List<Tier> = withContext(Dispatchers.IO) {
-    if (!accepts(song)) return@withContext emptyList()
+    val origin = playbackOrigin(song) ?: return@withContext emptyList()
     val answer = mutableListOf<Tier>()
     for (source in state.value.sources.filter { "getAudioSource" in it.members }) {
         val foreign = source.id != song.sourceId
+        if (!foreign && origin != PlaybackOrigin.Current) continue
         val info = meta(source.id,AUDIO)
         if (foreign && (!info.optBoolean("foreignSongs") || !song.publicRecording())) continue
         val choices = if ("qualityOptions" in source.members && allowed(source.id,"probe") &&
@@ -69,6 +80,7 @@ internal class Streams(
     @Volatile var disconnected = false
     override fun isDisconnected() = disconnected
     var preferSpatialAudio: () -> Boolean = { false }
+    var raceLx: () -> Boolean = { true }
     var downloadPreference: () -> String = preferred
     var sourceOrder: () -> List<String> = { emptyList() }
     private data class Key(val song: String, val provider: String, val tier: String, val dedicated: Boolean,
@@ -90,12 +102,12 @@ internal class Streams(
 
     suspend fun checkLxLatency(song: Song,id: String): Long = withContext(Dispatchers.IO) {
         require(song.publicRecording()) { "请先选择可匹配的在线曲目" }
+        val origin = checkNotNull(gate.playbackOrigin(song)) { "歌曲来源或账号已变更" }
         val generation = gate.lx.binding(id)
         val tier = gate.lxTiers(song).distinctScriptTiers().filter { it.selection.provider == id }
             .minByOrNull { qualityRank(it.selection.quality) } ?: error("该脚本没有可匹配的来源")
         fun verify() {
-            check(gate.accepts(song) && gate.lx.binding(id) == generation)
-            if (song.accountId.isNotEmpty()) check(gate.snapshot(song.sourceId).third == song.accountId)
+            check(gate.playbackOrigin(song) == origin && gate.lx.binding(id) == generation)
         }
         val start = System.nanoTime()
         val result = matching.resolve(song,tier.selection,false,generation,::verify) { it }
@@ -114,7 +126,8 @@ internal class Streams(
     }
 
     private fun copies(song: Song) = resolved.entries.filter { (k,v) ->
-        k.song == song.key && k.installation == song.installation && gate.accepts(song) && k.raw == song.raw && !k.dedicated && !v.stream.preview && cache.valid(v.stream.url)
+        k.song == song.key && k.installation == song.installation && gate.playbackOrigin(song) != null &&
+            k.raw == song.raw && !k.dedicated && !v.stream.preview && cache.valid(v.stream.url)
     }
 
     private suspend fun checked(song: Song, stream: Stream): QualityFacts {
@@ -138,7 +151,7 @@ internal class Streams(
 
     override suspend fun downloadTiers(song: Song): List<Tier> = withContext(Dispatchers.IO) {
         val id = song.sourceId
-        if (!gate.accepts(song) || !song.publicRecording() || !gate.allowed(id,"download") || !gate.allowed(id,"playback"))
+        if (gate.playbackOrigin(song) != PlaybackOrigin.Current || !song.publicRecording() || !gate.allowed(id,"download") || !gate.allowed(id,"playback"))
             return@withContext emptyList()
         val source = gate.state.value.sources.singleOrNull { it.id == id && it.problem == null &&
             ("getAudioSource" in it.members || "getDownloadSource" in it.members) } ?: return@withContext emptyList()
@@ -165,12 +178,14 @@ internal class Streams(
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { local.copy(issue = "本地文件无法验证") }
         }
-        if (song.sourceId == "local" || !gate.accepts(song)) return@withContext rows
+        if (song.sourceId == "local") return@withContext rows
+        val origin = gate.playbackOrigin(song) ?: return@withContext rows
         val state = gate.state.value
         for (source in state.sources.sortedBy { it.id != song.sourceId }) {
             if ("getAudioSource" !in source.members) continue
             val id = source.id
             val own = id == song.sourceId
+            if (own && origin != PlaybackOrigin.Current) continue
             if (!own && !song.publicRecording()) continue
             try {
                 val revision = binding(id)
@@ -252,9 +267,10 @@ internal class Streams(
 
     private fun checkRow(song: Song,row: QualityOption) {
         val id = row.selection.provider
-        require(gate.accepts(song) && row.issue == null && binding(id) == row.revision)
+        val origin = gate.playbackOrigin(song)
+        require(origin != null && (id != song.sourceId || origin == PlaybackOrigin.Current))
+        require(row.issue == null && binding(id) == row.revision)
         if (!gate.lx.owns(id)) require(gate.allowed(id,"probe") && gate.allowed(id,"playback"))
-        if (song.accountId.isNotEmpty()) require(gate.snapshot(song.sourceId).third == song.accountId)
     }
 
     override suspend fun claims(song: Song,row: QualityOption) = withContext(Dispatchers.IO) {
@@ -296,7 +312,7 @@ internal class Streams(
     }
 
     override fun prepareWorker(song: Song, selection: Selection) {
-        if (song.sourceId == "local" || selection.provider == "local" || !gate.accepts(song) ||
+        if (song.sourceId == "local" || selection.provider == "local" || gate.playbackOrigin(song) != PlaybackOrigin.Current ||
             !canPreloadOnline(song,selection) || selection == Selection() && offline(song) != null ||
             copies(song).isNotEmpty() || coda.system.memoryPressure()) return
         gate.host.prepareWorker(selection.provider.ifBlank { song.sourceId })
@@ -390,9 +406,11 @@ internal class Streams(
         // A local download can disappear between the policy check and this worker.
         // Its availability must never authorize a speculative network request.
         if (ahead) require(canPreloadOnline(song, selection))
-        check(gate.accepts(song)) { "歌曲来源已变更，请重新搜索" }
+        val origin = checkNotNull(gate.playbackOrigin(song)) { "歌曲来源或账号已变更，请重新搜索" }
         val target = qualityLevel(selection.quality.ifBlank { preferred() }).let { if (it == "highest") "jymaster" else it }
-        val direct = gate.state.value.sources.firstOrNull { it.id == song.sourceId && "getAudioSource" in it.members }
+        val direct = gate.state.value.sources.firstOrNull {
+            origin == PlaybackOrigin.Current && it.id == song.sourceId && "getAudioSource" in it.members
+        }
         if (selection.provider.isNotBlank()) return online(song,selection,refresh,false,ahead)
         val spatial = preferSpatialFor(selection, target, preferSpatialAudio())
         val policy = mode()
@@ -443,8 +461,14 @@ internal class Streams(
                 allowLowerTier = !ahead && selection == Selection())
         }
         if (options.isEmpty()) {
-            if (!ahead && policy != "official" && gate.lxTiers(song).isNotEmpty() && gate.lxTiers(song,automatic = true).isEmpty())
-                throw PluginFailure("permission-denied","此音源仅限手动选择")
+            if (!ahead && policy != "official" && song.publicRecording()) {
+                val tiers = gate.lxTiers(song)
+                if (tiers.isNotEmpty() && gate.lxTiers(song,automatic = true).isEmpty())
+                    throw PluginFailure("permission-denied","此音源仅限手动选择")
+                if (tiers.isEmpty() && gate.state.value.plugins.any {
+                    it.lx && it.enabled && it.lxAutomatic && it.error == null && it.sources.isNotEmpty()
+                }) throw LxCatalogRequired()
+            }
             throw PluginFailure("no-stream","此来源没有可用的音频能力")
         }
         suspend fun fetch(id: String): Stream {
@@ -492,12 +516,18 @@ internal class Streams(
         val slow = if (metered || scores.isEmpty()) emptySet() else candidates.zipWithNext().mapNotNull { (id, next) ->
             id.takeIf { next in platforms && scores[id]?.unreliable == true }
         }.toSet()
-        val race = orderedAudio(candidates,external.toSet(),window,qualityRank(target),spatial = spatial,slow = slow,fetch = ::fetch)
+        val race = orderedAudio(candidates,external.toSet(),window,qualityRank(target),spatial = spatial,slow = slow,
+            concurrentLx = if (raceLx()) scripts.keys else emptySet(),fetch = ::fetch)
         currentCoroutineContext().ensureActive()
         race.causes.forEach { (id, error) -> round.failure(id,error) }
         race.choice?.let { return it.second }
-        if (retry != null) return single(retry)
-        throw (race.causes[candidates.first()] ?: java.io.IOException("未找到可以播放的音频"))
+        if (retry != null) try {
+            return single(retry)
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw race.failure(candidates.first(),error)
+        }
+        throw race.failure(candidates.first())
     }
 
     private suspend fun online(
@@ -509,6 +539,8 @@ internal class Streams(
         val id = selection.provider.ifBlank { source }
         val custom = gate.lx.owns(id)
         val foreign = source != id
+        val origin = checkNotNull(gate.playbackOrigin(song)) { "歌曲来源或账号已变更，请重新搜索" }
+        check(origin == PlaybackOrigin.Current || foreign && !download && !ahead) { "原平台不可用" }
         val owner = binding(id)
         require(expected == null || owner == expected)
         val plugin = if (custom) null else gate.owner(id)
@@ -517,7 +549,7 @@ internal class Streams(
         // each cache read without rebuilding every installed script's tier list.
         if (custom && automatic) check(gate.lxTiers(song,automatic = true).any { it.selection == selection })
         fun checkBinding() {
-            check(gate.accepts(song)) { "歌曲来源已变更，请重新搜索" }
+            check(gate.playbackOrigin(song) == origin) { "歌曲来源或账号已变更，请重新搜索" }
             if (custom) {
                 check(gate.lx.binding(id) == owner.first)
             } else {
@@ -526,7 +558,6 @@ internal class Streams(
                 if (!gate.allowed(id,"playback") || automatic && (!gate.allowed(id,"automatic") || !gate.allowed(id,"probe")))
                     throw PluginFailure("permission-denied","未获音源授权")
             }
-            if (song.accountId.isNotEmpty()) check(gate.snapshot(source).third == song.accountId) { "请先切换到对应账号" }
         }
         checkBinding()
         val meta = if (custom) JSONObject() else gate.meta(id,AUDIO)
@@ -544,7 +575,7 @@ internal class Streams(
             else -> targetTier
         }
         val dedicated = download && "getDownloadSource" in gate.source(id).members
-        suspend fun prepare(row: JSONObject, match: MatchCatalog? = null): Answer {
+        suspend fun prepare(row: JSONObject, match: MatchSource? = null): Answer {
             currentCoroutineContext().ensureActive()
             checkBinding()
             val duration = row.optLong("durationMs",0L).coerceIn(0L,86_400_000L)

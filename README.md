@@ -10,12 +10,18 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.0/Coda-0.1.0-windows-x64-installer.exe">下载 0.1.0 安装版</a></strong>
-  · <a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.0/Coda-0.1.0-windows-x64.zip">免安装 ZIP</a>
+  <strong><a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.1/Coda-0.1.1-windows-x64-installer.exe">下载 0.1.1 安装版</a></strong>
+  · <a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.1/Coda-0.1.1-windows-x64.zip">免安装 ZIP</a>
   · <a href="https://github.com/FeoEarth/CodaWindows/releases/latest">最新版本</a>
   · <a href="PRIVACY.md">隐私说明</a>
   · <a href="https://github.com/FeoEarth/CodaWindows/issues">反馈问题</a>
 </p>
+
+## 0.1.1 更新
+
+- LX 自动选源默认开启双路错峰竞速。第一路等待 1.5 秒仍未完成时，可启动第二路。并发请求可能额外消耗额度，可在「设置 → 播放与网络 → 播放」中关闭。
+- 查找音源超时且没有拿到可播放的版本时，保留当前曲目，方便重试。
+- 原平台插件停用或卸载后，已保存的公开歌曲仍可在获授权的其他曲库中匹配。详见[插件与 LX 音源](docs/plugins.md)。
 
 ## 安装与升级
 
@@ -26,10 +32,10 @@
 | 安装版 | 运行安装程序，选择安装位置和快捷方式 | 从托盘退出后运行新安装包，或在应用内更新 |
 | 免安装版 | 将 ZIP 完整解压到新文件夹，打开 `Coda.exe` | 退出后解压到另一个空文件夹，确认可用后再清理旧目录 |
 
-两版共用当前 Windows 用户的音乐库和设置。升级前建议备份重要数据。**当前安装包未使用 Authenticode 签名**，Windows 可能显示“未知发布者”。请从本仓库下载，用 PowerShell 对照 [SHA256SUMS](https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.0/SHA256SUMS) 核对对应文件的 SHA-256。
+两版共用当前 Windows 用户的音乐库和设置。升级前建议备份重要数据。**当前安装包未使用 Authenticode 签名**，Windows 可能显示“未知发布者”。请从本仓库下载，用 PowerShell 对照 [SHA256SUMS](https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.1/SHA256SUMS) 核对对应文件的 SHA-256。
 
 ```powershell
-Get-FileHash .\Coda-0.1.0-windows-x64-installer.exe -Algorithm SHA256
+Get-FileHash .\Coda-0.1.1-windows-x64-installer.exe -Algorithm SHA256
 ```
 
 ## 快速上手

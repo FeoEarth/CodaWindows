@@ -99,6 +99,7 @@ internal fun Throwable.diagnosticReason(): String = when (this) {
     is PluginFailure -> code.takeIf { it in pluginCodes }?.replace('_', '-') ?: "runtime"
     is coda.core.StreamReadFailure -> problem.code
     is coda.core.RecordingUnavailable -> "no-stream"
+    is coda.core.LxCatalogRequired -> "lx-catalog-required"
     is UnknownHostException -> "dns"
     is SSLException -> "tls"
     is TimeoutCancellationException, is InterruptedIOException, is LxRequestTimeout -> "timeout"

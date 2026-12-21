@@ -216,7 +216,7 @@ internal class LxHost(
         }
     }
 
-    private class HttpResult(val key: String, val data: JSONObject, val startupFailure: Exception? = null) {
+    private class HttpResult(val key: String, val data: JSONObject, val failure: Exception? = null) {
         constructor(key: String, failure: Exception) :
             this(key, JSONObject().put("id", key).put("error", "音源网络请求失败"), failure)
     }
@@ -229,6 +229,7 @@ internal class LxHost(
         val responses = ExecutorCompletionService<HttpResult>(if (offline) direct else io)
         var startupFailure: Exception? = null
         var requestFailure: PluginFailure? = null
+        var requestTimedOut = false
         val jobs = mutableMapOf<String, Future<*>>()
         val active = ConcurrentHashMap<String, Call>()
         var total = 0
@@ -269,6 +270,7 @@ internal class LxHost(
                                     else { active.remove(key); calls.remove(call) }
                                 }, budget::deadline, client ?: musicHttp))
                         } catch (e: Exception) {
+                            if (e is java.io.InterruptedIOException) return@Callable HttpResult(key, e)
                             // Optional startup checks must settle their callback even during
                             // a service cooldown. Never retry, change grants or mask playback errors.
                             if (id != null) throw e
@@ -322,7 +324,8 @@ internal class LxHost(
                 if (!done.isCancelled) {
                     val result = done.get()
                     if (jobs.remove(result.key) != null) {
-                        result.startupFailure?.let { startupFailure = it }
+                        if (id == null) result.failure?.let { startupFailure = it }
+                        else if (result.failure is java.io.InterruptedIOException) requestTimedOut = true
                         val status = result.data.optJSONObject("response")?.optInt("statusCode")
                         if (id != null && status !in 200..299)
                             requestFailure = PluginFailure("network","音源网络请求失败",responseStatus = status)
@@ -333,7 +336,10 @@ internal class LxHost(
             val reply = checkNotNull(answer)
             // A script may handle a failed exchange and still return a valid URL.
             // If it returns nothing, don't spend another tier on that failure.
-            if (!reply.optBoolean("ok") && reply.optBoolean("unavailable")) requestFailure?.let { throw it }
+            if (!reply.optBoolean("ok")) {
+                if (requestTimedOut) throw PluginFailure("timeout","音源网络请求超时")
+                if (reply.optBoolean("unavailable")) requestFailure?.let { throw it }
+            }
             return reply
         } finally {
             jobs.values.forEach { it.cancel(true) }

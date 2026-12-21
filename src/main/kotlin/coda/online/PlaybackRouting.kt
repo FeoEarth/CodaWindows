@@ -3,6 +3,7 @@
 // Compare from the first answer, bounded independently by the no-result deadline.
 package coda.online
 
+import coda.diagnosticReason
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.onTimeout
@@ -10,9 +11,18 @@ import kotlinx.coroutines.selects.select
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
+private const val PLAYBACK_DEADLINE_MS = 26_000L
+
 internal data class RankedAudio<I, T>(
     val choice: Pair<I, T>?, val failures: Map<I, String>, val causes: Map<I, Exception> = emptyMap(),
-)
+    val deadlineReached: Boolean = false,
+) {
+    // A fast negative from the first provider says nothing about the sources
+    // that ran out of time. Don't count unstarted providers as failed either.
+    fun failure(first: I, retryFailure: Exception? = null): Exception = causes.values.firstOrNull { it.diagnosticReason() == "timeout" }
+        ?: if (deadlineReached) java.net.SocketTimeoutException("音源响应超时")
+        else retryFailure ?: causes[first] ?: java.io.IOException("未找到可以播放的音频")
+}
 
 /**
  * Favor priority when it is ready in time. The caller can proceed without
@@ -47,6 +57,7 @@ private suspend fun <I, T : Any> racePlaybackInternal(
     settleBestAvailableAtWindow: Boolean,
     fetch: suspend (I) -> T,
     staggerMs: ((I) -> Long?)? = null,
+    mayOverlap: (I,I) -> Boolean = { _,_ -> true },
     preview: (T) -> Boolean = { false },
 ): RankedAudio<I, T> {
     if (options.isEmpty()) return RankedAudio(null, emptyMap())
@@ -124,9 +135,10 @@ private suspend fun <I, T : Any> racePlaybackInternal(
                 drainArrived()
                 break
             }
-            // Only the latest launch can authorize another start. In particular,
-            // finishing an older platform cannot overlap two billable scripts.
-            val launchAt = if (cursor < options.size && pending.size < 2) nextAt else Long.MAX_VALUE
+            // If the newer request finishes first, the older one still owns
+            // its slot. Recheck it before advancing to another kind of source.
+            val launchAt = if (cursor < options.size && pending.size < 2 &&
+                pending.all { mayOverlap(options[it],options[cursor]) }) nextAt else Long.MAX_VALUE
             if (now >= launchAt) {
                 val arrived = events.tryReceive().getOrNull()
                 if (arrived != null) record(arrived) else startCandidate()
@@ -152,7 +164,7 @@ private suspend fun <I, T : Any> racePlaybackInternal(
             failures[options[it]] = "查找超时"
             causes[options[it]] = java.net.SocketTimeoutException("音源响应超时")
         }
-        return RankedAudio(winner, failures, causes)
+        return RankedAudio(winner, failures, causes, winner == null && (pending.isNotEmpty() || cursor < options.size))
     } finally {
         events.close()
         childrenJob.cancel()
@@ -161,16 +173,20 @@ private suspend fun <I, T : Any> racePlaybackInternal(
 }
 
 /**
- * Start in preference order, wake the next candidate immediately on failure, and never
- * start two billable custom sources concurrently. Only a non-preview response meeting the target ends discovery early.
+ * Start in preference order and wake the next candidate on failure. Only
+ * explicitly eligible LX scripts can overlap another custom source.
+ * Only a non-preview response meeting the target ends discovery early.
  * No provider is excluded by its index. The enclosing race owns the global deadline.
  */
 internal suspend fun orderedAudio(
-    ids: List<String>, custom: Set<String>, windowMs: Long, target: Int, fallbackMs: Long = 650, candidateMs: Long = 6500,
+    ids: List<String>, custom: Set<String>, windowMs: Long, target: Int, fallbackMs: Long = 650,
+    candidateMs: Long = PLAYBACK_DEADLINE_MS / 4,
     spatial: Boolean = false, slow: Set<String> = emptySet(),
+    concurrentLx: Set<String> = emptySet(), lxStaggerMs: Long = 1_500L,
     fetch: suspend (String) -> coda.core.Stream,
 ): RankedAudio<String,coda.core.Stream> {
     require(ids.distinct().size == ids.size)
+    require(custom.containsAll(concurrentLx))
     // Only the returned stream can satisfy this preference. A request for
     // Atmos is not proof of delivery, particularly for an LX URL.
     fun rank(stream: coda.core.Stream): Int =
@@ -178,26 +194,29 @@ internal suspend fun orderedAudio(
         else coda.core.qualityRank(stream.quality)
     fun meets(stream: coda.core.Stream) = !stream.preview && rank(stream) >= target
     val started = AtomicInteger()
-    return racePlaybackInternal(ids,windowMs,26000L,
+    return racePlaybackInternal(ids,windowMs,PLAYBACK_DEADLINE_MS,
         reason = { "无法播放" },
         comparator = compareBy<coda.core.Stream> { it.preview }.thenByDescending { rank(it) },
         acceptable = ::meets, settleOnFirstAcceptable = true, settleBestAvailableAtWindow = true,
         staggerMs = {
             when (it) {
+                in concurrentLx -> lxStaggerMs
                 in custom -> null
                 in slow -> fallbackMs / 4
                 else -> fallbackMs
             }
         },
+        mayOverlap = { active,next -> active !in custom || active in concurrentLx && next in concurrentLx },
         preview = { it.preview },
         fetch = { id ->
-            // Only cut a candidate short to make room for another source.
-            // Once all have started, search + URL + PCM can use the rest of
-            // the same global deadline, without restarting any request.
+            // A custom source may need catalog search, script resolution and
+            // PCM verification. Give it three slices so a stalled first script
+            // still leaves a slice for fallbacks. Never restart a slow request.
             if (started.incrementAndGet() == ids.size) fetch(id)
             else supervisorScope {
                 val attempt = async { fetch(id) }
-                withTimeoutOrNull(candidateMs) { attempt.await() }
+                val limit = if (id in custom) candidateMs * 3 else candidateMs
+                withTimeoutOrNull(limit) { attempt.await() }
                     ?: if (started.get() == ids.size) attempt.await()
                     else throw java.net.SocketTimeoutException("音源响应超时")
             }

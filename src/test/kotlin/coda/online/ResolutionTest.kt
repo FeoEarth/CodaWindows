@@ -132,6 +132,103 @@ class ResolutionTest {
         assertEquals("only",result.choice?.first)
     }
 
+    @Test fun aSlowScriptCanFinishWithThirteenOtherScriptsQueued() = runBlocking {
+        val ids = List(14) { "lx:$it" }
+        val calls = mutableListOf<String>()
+        val result = orderedAudio(ids,ids.toSet(),20,qualityRank("standard"),candidateMs = 100) { id ->
+            calls += id
+            delay(170)
+            Stream("opaque",quality = "standard")
+        }
+        assertEquals(ids.first(),result.choice?.first)
+        assertEquals(ids.take(1),calls)
+        assertTrue(result.causes.isEmpty())
+    }
+
+    @Test fun fastMissesYieldToEveryScriptAndCannotHideATimeout() = runBlocking {
+        val ids = List(14) { "lx:$it" }
+        val calls = mutableListOf<String>()
+        val timeout = java.net.SocketTimeoutException()
+        val result = orderedAudio(ids,ids.toSet(),20,0) { id ->
+            calls += id
+            if (id == ids[6]) throw timeout
+            throw coda.plugins.PluginFailure("no-stream","unavailable")
+        }
+        assertNull(result.choice)
+        assertSame(timeout,result.failure(ids.first()))
+        assertSame(timeout,result.failure(ids.first(),coda.plugins.PluginFailure("no-stream","retry")))
+        assertEquals(ids,calls)
+    }
+
+    @Test fun staggeredLxCapsFourteenScriptsAtTwoAndCancelsTheLoser() = runBlocking {
+        val ids = List(14) { "lx:$it" }
+        val scripts = ids.toSet()
+        val calls = mutableListOf<String>()
+        val stopped = CompletableDeferred<Unit>()
+        var running = 0
+        var peak = 0
+        val result = withTimeout(4000) {
+            orderedAudio(ids,scripts,100,0,concurrentLx = scripts,lxStaggerMs = 30) { id ->
+                calls += id
+                peak = maxOf(peak,++running)
+                try {
+                    when (id) {
+                        ids[0] -> awaitCancellation()
+                        ids[1] -> { delay(100); error("unavailable") }
+                        else -> Stream("opaque",quality = "standard")
+                    }
+                } finally {
+                    running--
+                    if (id == ids[0]) stopped.complete(Unit)
+                }
+            }
+        }
+        withTimeout(1000) { stopped.await() }
+        assertEquals(2,peak)
+        assertEquals(0,running)
+        assertEquals(ids.take(3),calls)
+        assertEquals(ids[2],result.choice?.first)
+        assertEquals(setOf(ids[1]),result.causes.keys)
+    }
+
+    @Test fun staggerDoesNotDelayAFastMissOrSpendOnAnUnneededThirdScript() = runBlocking {
+        val ids = listOf("lx:miss","lx:winner","lx:unused")
+        val calls = mutableListOf<String>()
+        val result = withTimeout(2000) {
+            orderedAudio(ids,ids.toSet(),100,0,concurrentLx = ids.toSet(),lxStaggerMs = 10_000) { id ->
+                calls += id
+                if (id == ids.first()) error("unavailable")
+                Stream("opaque",quality = "standard")
+            }
+        }
+        assertEquals(ids[1],result.choice?.first)
+        assertEquals(ids.take(2),calls)
+        calls.clear()
+        val early = orderedAudio(ids,ids.toSet(),100,0,concurrentLx = ids.toSet(),lxStaggerMs = 10_000) { id ->
+            calls += id
+            delay(50)
+            Stream("opaque",quality = "standard")
+        }
+        assertEquals(ids.first(),early.choice?.first)
+        assertEquals(ids.take(1),calls)
+    }
+
+    @Test fun aSecondLxFailureCannotOverlapAnIndependentBillableProviderWithTheFirst() = runBlocking {
+        val ids = listOf("lx:slow","lx:empty","standalone")
+        val second = CompletableDeferred<Unit>()
+        var busy = true
+        val result = withTimeout(3000) {
+            orderedAudio(ids,ids.toSet(),100,0,concurrentLx = ids.take(2).toSet(),lxStaggerMs = 5) { id ->
+                when (id) {
+                    ids[0] -> { second.await(); delay(50); busy = false; error("unavailable") }
+                    ids[1] -> { second.complete(Unit); error("unavailable") }
+                    else -> { check(!busy); Stream("opaque",quality = "standard") }
+                }
+            }
+        }
+        assertEquals("standalone",result.choice?.first)
+    }
+
     @Test fun anInFlightSourceCanFinishWhenAllOtherCandidatesHaveAlreadyFailed() = runBlocking {
         val result = orderedAudio(listOf("slow","empty"),emptySet(),50,0,fallbackMs = 1,candidateMs = 80) { id ->
             if (id == "empty") error("no audio")

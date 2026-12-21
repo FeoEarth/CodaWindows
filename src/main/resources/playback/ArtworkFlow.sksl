@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Ported from Wow-CaiCai/Coda v0.1.7 NowPlayingFluidBackground.swift
+uniform shader artwork;
+uniform shader prior;
+uniform float2 size;
+uniform float2 imageSize;
+uniform float2 oldSize;
+uniform float time;
+uniform float blend;
+uniform float energy;
+uniform float pulse;
+uniform float4 bandsLow;
+uniform float2 bandsHigh;
+uniform float melodyPulse;
+uniform float melody;
+uniform float detail;
+uniform float darkness;
+uniform float contrast;
+
+float3 pixel(float2 uv) {
+    if (blend >= 0.999) return artwork.eval(uv * imageSize).rgb;
+    return mix(prior.eval(uv * oldSize).rgb, artwork.eval(uv * imageSize).rgb, blend);
+}
+float2 rotatePoint(float2 p, float angle) {
+    float s = sin(angle), c = cos(angle);
+    return float2(c * p.x + s * p.y, c * p.y - s * p.x);
+}
+// The kick and bass, already eased by the motion model, give the whole
+// picture a swell. It rises over a beat, never in a single frame.
+float lowSwell() {
+    return bandsLow.x * 0.6 + bandsLow.y * 0.4;
+}
+/// The colours come only from here: the original design's free-rotating
+/// cover layers. Bands never tint or lighten them, they only bend them.
+float3 coverLayers(float2 uv) {
+    float2 point = (uv - 0.5) * size;
+    float side = max(size.x, size.y);
+    float t = time;
+    float zoom = 1.0 + energy * 0.02 + lowSwell() * 0.053 + pulse * 0.06 + melodyPulse * 0.03;
+    // Independent, slow rotations reveal several regions of the same cover.
+    // The diagonal-sized base never exposes a corner in either orientation.
+    float2 base = rotatePoint(point, t * 0.065) / (length(size) * zoom) + 0.5;
+    float3 color = pixel(base);
+    for (int i = 1; i < 3; ++i) {
+        float angle = i == 1 ? -t * 0.085 + 1.7 : t * 0.055 + 3.8;
+        float2 offset = i == 1 ? float2(-0.36, -0.27) : float2(0.32, 0.30);
+        offset += float2(sin(t * 0.09 + float(i)), cos(t * 0.07 + float(i))) * (0.12 + melody * 0.045);
+        float2 sampleUV = rotatePoint(point / (side * zoom) - offset, angle) + 0.5;
+        float edge = min(min(sampleUV.x, sampleUV.y), min(1.0 - sampleUV.x, 1.0 - sampleUV.y));
+        float alpha = smoothstep(0.0, 0.24, edge) * 0.78;
+        color = mix(color, pixel(sampleUV), alpha);
+    }
+    return color;
+}
+// One soft lens per background band. Low bands are large and near the
+// bottom, high bands small and near the top. A band moves its region purely
+// through shape: the artwork under it magnifies, twists and stretches along
+// an ellipse while the lens drifts outward. With every band at rest the
+// picture is exactly the original artwork flow.
+float2 spotHome(int i) {
+    return i == 0 ? float2(0.24, 0.82) : i == 1 ? float2(0.78, 0.76) : i == 2 ? float2(0.30, 0.48) : i == 3 ? float2(0.72, 0.42) : i == 4 ? float2(0.46, 0.20) : float2(0.82, 0.14);
+}
+float spotRadius(int i) {
+    return i == 0 ? 0.60 : i == 1 ? 0.54 : i == 2 ? 0.46 : i == 3 ? 0.42 : i == 4 ? 0.37 : 0.32;
+}
+/// How strongly each band magnifies the artwork under its lens.
+float spotLens(int i) {
+    return i == 0 ? 0.413 : i == 1 ? 0.387 : i == 2 ? 0.333 : i == 3 ? 0.32 : i == 4 ? 0.307 : 0.307;
+}
+/// How far each band twists it, in radians, alternating direction.
+float spotTwist(int i) {
+    return i == 0 ? 0.336 : i == 1 ? -0.304 : i == 2 ? 0.288 : i == 3 ? -0.288 : i == 4 ? 0.304 : -0.32;
+}
+float spotLevel(int i) {
+    return i == 0 ? bandsLow.x : i == 1 ? bandsLow.y : i == 2 ? bandsLow.z : i == 3 ? bandsLow.w : i == 4 ? bandsHigh.x : bandsHigh.y;
+}
+float2 spotCenter(int i, float level) {
+    float phase = float(i) * 1.7;
+    float2 outward = normalize(spotHome(i) - 0.5);
+    return spotHome(i) + float2(sin(time * 0.07 + phase), cos(time * 0.06 + phase * 1.3)) * 0.07
+        + outward * level * 0.12;
+}
+float2 spotLensUV(float2 screenUV) {
+    float2 aspect = size / min(size.x, size.y);
+    float2 shift = float2(0.0);
+    float pull = 0.0;
+    for (int i = 0; i < 6; ++i) {
+        float level = spotLevel(i);
+        if (level < 0.001) continue;
+        float2 delta = (screenUV - spotCenter(i, level)) * aspect;
+        // Stretched along a slowly turning axis: a loud band bends an ellipse.
+        float2 local = rotatePoint(delta, time * 0.05 + float(i) * 1.1);
+        local *= float2(1.0 / (1.0 + level * 0.60), 1.0 + level * 0.20);
+        float radius = spotRadius(i) * (0.9 + level * 0.15);
+        float falloff = exp(-dot(local, local) / (radius * radius)) * level;
+        float2 twisted = rotatePoint(delta, spotTwist(i) * falloff);
+        float weight = falloff * spotLens(i);
+        shift += (twisted * (1.0 - weight) - delta) / aspect;
+        pull += weight;
+    }
+    // Where loud lenses overlap, cap the combined pull so the artwork never
+    // folds over itself; it only magnifies harder.
+    return screenUV + shift * min(1.0, 0.44 / max(pull, 0.001));
+}
+float3 artworkComposition(float2 lensUV, float2 flowUV) {
+    float3 flow = coverLayers(flowUV);
+    // Drift and tilt the softened cover without warping its large shapes.
+    float shortSide = min(size.x, size.y);
+    float2 motifSize = imageSize / max(imageSize.x, imageSize.y) * shortSide * 1.42;
+    float wide = smoothstep(1.0, 1.6, size.x / size.y);
+    float2 center = float2(mix(0.5, 0.65, wide), 0.48);
+    float t = time;
+    float2 drift = float2(sin(t * 0.27) * 0.085, sin(t * 0.21) * 0.055) * shortSide;
+    float tilt = sin(t * 0.19) * 0.11;
+    float breathing = 1.0 + energy * 0.013 + lowSwell() * 0.06 + pulse * 0.027;
+    float2 point = (lensUV - center) * size - drift;
+    float2 motifUV = rotatePoint(point, tilt) / (motifSize * breathing) + 0.5;
+    // Feather the cover into the moving colors so its rectangular edge disappears.
+    float2 margin = min(motifUV, 1.0 - motifUV);
+    float2 feather = smoothstep(float2(0.0), float2(0.18), margin);
+    return mix(flow, pixel(motifUV), 0.54 * feather.x * feather.y);
+}
+half4 main(float2 coord) {
+    float2 pos = coord / size;
+    float2 lensUV = spotLensUV(pos);
+    float2 uv = lensUV;
+    float2 p = uv - 0.5;
+    float t = time;
+    // A continuous warp stretches the cover into broad folds at a steady
+    // pace; the slow overall energy and the eased low end deepen it.
+    // Kicks and melodic notes fold at about 60% of the original accents'
+    // strength, eased by the motion model.
+    float fold = 0.065 + energy * 0.02 + lowSwell() * 0.08
+        + pulse * 0.06 + melody * 0.04 + melodyPulse * 0.028;
+    // Treble adds a small local ripple, never whole-surface expansion.
+    uv += float2(sin(p.y * 7.0 + t * 0.31), cos(p.x * 6.0 - t * 0.27)) * (detail * 0.008);
+    uv += float2(sin(p.y * 4.8 + t * 0.13), cos(p.x * 4.1 - t * 0.11)) * fold;
+    uv = rotatePoint(uv - 0.5, sin(t * 0.10) * 0.13 + pulse * 0.04) * 0.84 + 0.5;
+    float3 color = artworkComposition(lensUV, uv);
+    float luminance = dot(color, float3(0.299, 0.587, 0.114));
+    color = clamp(luminance + (color - luminance) * 1.65, 0.0, 1.0);
+    // The system appearance controls brightness, keeping the cover's hue.
+    color *= mix(0.98, 0.73, darkness);
+    // Compress near-white covers to leave room for the white player chrome.
+    float peak = max(color.r, max(color.g, color.b));
+    float brightness = dot(color, float3(0.299, 0.587, 0.114));
+    // In light appearance a saturated channel can stay brighter than a near-white region.
+    float colorAllowance = 0.65 * (1.0 - darkness) * (1.0 - contrast);
+    float highlight = mix(peak, brightness, colorAllowance);
+    float ceiling = mix(0.80, 0.68, darkness) - contrast * 0.10;
+    color *= min(1.0, ceiling / max(highlight, 0.001));
+    float lightBottomShade = smoothstep(0.55, 1.0, pos.y) * 0.05;
+    float darkBottomShade = smoothstep(0.15, 1.0, pos.y) * 0.14;
+    float bottomShade = mix(lightBottomShade, darkBottomShade, darkness);
+    float edgeShade = smoothstep(0.28, 0.75, length(pos - 0.5)) * (0.10 * darkness);
+    color *= 1.0 - bottomShade - edgeShade - contrast * 0.10;
+    // Break up 8-bit output bands after all grading/shading. Screen-space
+    // noise stays fixed when paused/reduced-motion and never flickers with time.
+    float noise = fract(52.9829189 * fract(dot(coord,
+        float2(0.06711056, 0.00583715)))) - 0.5;
+    color = clamp(max(color, 0.015) + noise / 255.0, 0.0, 1.0);
+    // Apply the player scrim here instead of blending a second full-screen layer.
+    return half4(color * mix(0.76, 0.78, pos.y), 1.0);
+}

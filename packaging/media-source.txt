@@ -1,0 +1,33 @@
+Coda Windows media tools / 对应源码
+==================================
+
+FFmpeg 9.1 (LGPL-2.1-or-later), https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+zlib 1.4 (zlib), https://zlib.net/fossils/zlib-1.4.tar.gz
+
+Coda ships ffmpeg and ffprobe as separate command-line programs. Both are
+built from the original unmodified FFmpeg source with static zlib and
+share the same six versioned FFmpeg DLLs on Windows. FFmpeg
+and zlib retain their own licenses. You may replace the matching set in bin/.
+No GPL-only, nonfree or auto-detected external FFmpeg libraries are enabled.
+
+The matching Coda-<version>-media-source.zip beside the application archives
+includes both upstream source tarballs and build-ffmpeg.sh. Extract this ZIP
+to an empty directory. From that directory on Debian 13 x86-64, install bash,
+make, gcc-mingw-w64-x86-64-posix, binutils-mingw-w64-x86-64, nasm, tar,
+xz-utils, gzip and coreutils. FFmpeg selects CPU optimizations at runtime.
+Without NASM the build skips hand-optimized x86 assembly. Run
+
+    bash build-ffmpeg.sh . ./output
+
+The script verifies SHA-256, extracts both source trees without modification
+and builds Windows x64 executables and DLLs into output/bin. Set CODA_JOBS to control
+parallelism. Modify the script or sources and update checksums to rebuild a
+modified version. For a Linux test build with native GCC and make, run:
+
+    bash build-ffmpeg.sh . ./host-output host
+
+Windows 发行包中的 ffmpeg.exe 和 ffprobe.exe 共用六个 FFmpeg DLL，独立于主程序，可整组替换。
+同一发行目录的 Coda-<版本>-media-source.zip 含两个上游的完整源码和构建脚本。
+在 Debian 13 x86-64 上安装上述依赖，解压后执行第一条命令生成 Windows 工具。
+安装 NASM 后可编译 x86 汇编优化。FFmpeg 在运行时根据用户的处理器选择实现。
+修改源文件后请同步更新脚本中的校验值。第二条命令仅供 Linux 宿主验证。

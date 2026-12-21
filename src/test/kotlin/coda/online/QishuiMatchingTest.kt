@@ -3,7 +3,12 @@ package coda.online
 
 import coda.core.*
 import coda.plugins.*
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
@@ -101,6 +106,141 @@ class QishuiMatchingTest {
         assertEquals("qishui",stream.provider)
         assertEquals(180300L,stream.durationMs)
     }
+
+    @Test fun onlyQishuiIsInstalledAndTheSavedQqSongStillHasItsOldAccountAndInstallation() =
+        fixture(maxSearches = 1) { gate,streams,cache ->
+            val song = original.copy(sourceId = "qq",accountId = "former",installation = "removed",
+                raw = """{"id":"123","data":{"opaque":"owner-only","qqSongId":123}}""")
+            val row = streams.inventory(song).single { it.group == QualityGroup.Custom }
+            assertTrue(gate.tiers(song).any { it.selection == row.selection })
+            val stream = streams.resolve(song,Selection(),false)
+            assertEquals(row.selection.provider,stream.provider)
+            assertFalse(stream.exportable)
+            val choice = streams.query(song,row)
+            assertNotNull(choice.verified)
+            assertEquals(choice.selection.pin,streams.resolve(song,choice.selection,false).pin)
+            assertTrue(streams.downloadTiers(song).isEmpty())
+            assertFails { streams.downloads.resolve(song,Selection(),false) }
+            assertFalse(streams.canPreload(song,Selection()))
+            gate.host.grants("qishui",grants.copy(deniedFeatures = setOf("automatic")))
+            assertFalse(cache.valid(stream.url))
+            assertFails { streams.resolve(song,choice.selection,false) }
+        }
+
+    @Test fun disablingTheOriginalDoesNotDisableMatchingAndReEnablingRechecksTheAccount() =
+        fixture(maxSearches = 1) { gate,streams,cache ->
+            gate.host.catalog("netease","",0,emptyList(),"throw Error('unexpected lookup')","0")
+            gate.refresh()
+            val song = original.copy(installation = gate.snapshot("netease").first,accountId = "previous")
+            assertFails { streams.resolve(song,Selection(),false) }
+            gate.host.enable("netease",false)
+            gate.refresh()
+            val stream = streams.resolve(song,Selection(),false)
+            assertEquals(gate.lx.list().single().id,stream.provider)
+            assertEquals("qishui",streams.resolve(song,Selection("standard","qishui"),false).provider)
+            assertFails { streams.resolve(song,Selection("standard","netease"),false) }
+            gate.host.enable("netease",true)
+            gate.refresh()
+            assertFalse(cache.valid(stream.url))
+            assertFails { streams.resolve(song,Selection(),false) }
+            assertFails { streams.resolve(song.copy(accountId = "",installation = "another"),Selection(),false) }
+        }
+
+    @Test fun missingPluginDoesNotMakePrivateOrLocalMetadataMatchable() =
+        fixture(maxSearches = 0) { gate,streams,_ ->
+            val saved = original.copy(installation = "removed",accountId = "former")
+            for (song in listOf(saved.copy(kind = "cloud"), saved.copy(path = "local"),
+                saved.copy(raw = """{"data":{"privateCloud":true}}"""),saved.copy(raw = "{"))) {
+                assertTrue(streams.inventory(song).isEmpty())
+                assertTrue(gate.tiers(song).isEmpty())
+                assertFails { streams.resolve(song,Selection(),false) }
+            }
+        }
+
+    @Test fun anOpaqueOriginalIdCannotBeSentToLxButTheMatchedIdCan() =
+        fixture(maxSearches = 1,direct = "throw Error('unexpected original id')") { _,streams,_ ->
+            val saved = original.copy(id = "catalog:123", installation = "removed")
+            assertTrue(streams.resolve(saved,Selection(),false).provider.startsWith("lx:"))
+        }
+
+    @Test fun aQishuiTrackCanUseASavedQqRecordingWithoutTheQqPlugin() =
+        fixture(maxSearches = 0,script = """
+            lx.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['320k']}}})
+            lx.on('request',async ({source,info}) => {
+                const m = info.musicInfo
+                if (source !== 'tx' || m.songmid !== 'qqmid' || m.songId !== 456 ||
+                    JSON.stringify(m).includes('private')) throw Error('wrong recording')
+                return '$media'
+            })
+        """) { gate,streams,cache ->
+            val song = original.copy(sourceId = "qishui",id = trackId,installation = gate.snapshot("qishui").first)
+            val saved = original.copy(sourceId = "qq",id = "456",accountId = "private",installation = "removed",
+                raw = """{"data":{"qqMid":"qqmid","session":"private"}}""")
+            val library = MutableStateFlow(CollectionState())
+            gate.savedLxMatches = SavedLxMatches(library)
+            assertFailsWith<LxCatalogRequired> { streams.resolve(song,Selection(),false) }
+            library.value = CollectionState(favorites = listOf(saved,saved.copy(id = "789")))
+            assertTrue(streams.inventory(song).none { it.group == QualityGroup.Custom })
+            library.value = CollectionState(playlists = listOf(Playlist("saved","歌单",listOf(
+                saved.copy(artist = "乙",id = "cover"),saved.copy(kind = "cloud",id = "cloud"),
+                saved.copy(id = "bad",raw = """{"privateCloud":true}""")))))
+            assertFailsWith<LxCatalogRequired> { streams.resolve(song,Selection(),false) }
+            library.value = library.value.copy(favorites = listOf(saved))
+            val row = streams.inventory(song).single { it.group == QualityGroup.Custom }
+            val result = streams.resolve(song,Selection(),false)
+            assertEquals(row.selection.provider,result.provider)
+            assertFalse(result.exportable)
+            gate.host.catalog("qq","",0,emptyList(),"throw Error('unexpected lookup')","0")
+            gate.host.grants("qq",grants.copy(deniedFeatures = setOf("automatic")))
+            gate.refresh()
+            assertFalse(cache.valid(result.url))
+            assertFailsWith<LxCatalogRequired> { streams.resolve(song,Selection(),false) }
+        }
+
+    @Test fun savedCatalogIdsNeverOverrideARestrictedActiveTarget() =
+        fixture(maxSearches = 0) { gate,streams,_ ->
+            val saved = original.copy(sourceId = "qishui",id = trackId)
+            gate.savedLxMatches = SavedLxMatches(MutableStateFlow(CollectionState(favorites = listOf(saved))))
+            gate.host.grants("qishui",grants.copy(deniedFeatures = setOf("automatic")))
+            gate.refresh()
+            assertFailsWith<LxCatalogRequired> { streams.resolve(original,Selection(),false) }
+            assertTrue(streams.inventory(original).none { it.group == QualityGroup.Custom })
+        }
+
+    @Test fun automaticLxRacesByDefaultAndCanReturnToSerialWithoutRepeatingTheCatalogSearch() =
+        fixture(maxSearches = 2) { gate,streams,_ ->
+            val first = gate.lx.list().single().id
+            gate.lx.install("""
+                lx.send('inited',{sources:{qs:{type:'music',actions:['musicUrl'],qualitys:['320k']}}})
+                lx.on('request',async ({info}) => info.musicInfo.id === '$trackId' ? '$media' : null)
+            """.trimIndent())
+            gate.refresh()
+            val second = gate.lx.list().single { it.id != first }.id
+            streams.sourceOrder = { listOf(first,second) }
+            val cancelled = CompletableDeferred<Unit>()
+            val calls = java.util.concurrent.ConcurrentLinkedQueue<String>()
+            val facts = QualityFacts("exhigh","MP3",180300)
+            streams.inspect = { stream ->
+                calls.add(stream.provider)
+                if (stream.provider == first) try { awaitCancellation() } finally { cancelled.complete(Unit) }
+                facts
+            }
+            val result = withTimeout(6000) { streams.resolve(original,Selection(),false) }
+            assertEquals(second,result.provider)
+            withTimeout(2000) { cancelled.await() }
+            assertEquals(listOf(first,second),calls.toList())
+
+            calls.clear()
+            streams.raceLx = { false }
+            streams.inspect = { stream ->
+                calls.add(stream.provider)
+                if (stream.provider == first) delay(1800)
+                facts
+            }
+            val serial = streams.resolve(original.copy(id = "another"),Selection(),false)
+            assertEquals(first,serial.provider)
+            assertEquals(listOf(first),calls.toList())
+        }
 
     @Test fun soundtrackSubtitleAndCombinedArtistAreNotSentAsSearchTerms() =
         fixture(maxSearches = 1, hits = "{...song,artists:[{name:'乙'},{name:'甲'}]}") { _,streams,_ ->

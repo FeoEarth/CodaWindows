@@ -157,7 +157,10 @@ class DesktopPlayer internal constructor(
         val probe = Deck(QueueItem(Song("probe","probe","")), Selection(), 0L, false, decoder, this, ::report) { stream }
         try {
             while (!probe.ready || probe.input == null) {
-                check(!probe.failed && !probe.exhausted)
+                if (probe.failed || probe.exhausted) {
+                    if (probe.timedOut) throw StreamReadFailure(StreamProblem.Timeout)
+                    error("音频无法验证")
+                }
                 delay(15)
             }
             val input = requireNotNull(probe.input)
@@ -1115,7 +1118,8 @@ class DesktopPlayer internal constructor(
     // Coda PlayerService.handleUnplayable. A failure is not a natural repeat.
     // Bound an all-broken playlist by both the original slots and the five-song limit.
     private fun skipFailed(deck: Deck): Boolean {
-        if (!p.playing || p.sleepAtEnd || deck.selection != Selection()) return false
+        // A lookup timeout or missing catalog can affect the entire queue.
+        if (!p.playing || p.sleepAtEnd || deck.selection != Selection() || deck.keepCurrentSlot) return false
         failedSlots.add(deck.item.id)
         if (failedSlots.size >= MAX_FAILED_SLOTS) return false
         val next = p.nextItem(deck.item.id, automatic = false) ?: return false

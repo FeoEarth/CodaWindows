@@ -420,6 +420,27 @@ class LxAccessTest {
         } finally { LxServiceCooldown.clear() }
     }
 
+    @Test fun anHttpTimeoutSurvivesTheScriptCallbackUnlessItRecovers() {
+        val network = OkHttpClient.Builder().addInterceptor { throw java.net.SocketTimeoutException() }.build()
+        LxHost(setOf("slow.example.org"),client = network).use { host ->
+            host.load("""
+                lx.on('request', ({info}) => new Promise((resolve,reject) =>
+                    lx.request('https://slow.example.org/t', err => {
+                        if (info.reject) reject(err)
+                        else resolve(info.recover ? 'https://slow.example.org/audio' : null)
+                    })))
+                lx.send('inited',{sources:{kw:{type:'music',actions:['musicUrl'],qualitys:['320k']}}})
+            """.trimIndent())
+            for (reject in listOf(true,false)) {
+                val failure = assertFailsWith<PluginFailure> {
+                    host.request("kw","musicUrl",JSONObject().put("reject",reject))
+                }
+                assertEquals("timeout",failure.code)
+            }
+            assertEquals("https://slow.example.org/audio",host.request("kw","musicUrl",JSONObject().put("recover",true)))
+        }
+    }
+
     @Test fun aFailedHttpRequestCannotBeTurnedIntoATierMissByAnEmptyReply() {
         val network = OkHttpClient.Builder().addInterceptor { chain ->
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(403).message("Forbidden")

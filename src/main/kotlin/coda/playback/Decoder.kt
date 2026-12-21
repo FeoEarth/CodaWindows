@@ -190,13 +190,15 @@ internal class Deck(
     @Volatile var source: Stream? = null
         private set
     @Volatile private var done = false
-    @Volatile var failureHint: String? = null
-        private set
+    @Volatile private var failureReason: String? = null
+    val failureHint get() = directFailure ?: failureReason?.let(::describeFailure)
+    val timedOut get() = failureReason == "timeout"
+    val keepCurrentSlot get() = source == null && (timedOut || failureReason == "lx-catalog-required")
     @Volatile var directFailure: String? = null
         private set
     @Volatile var raw: DirectPcm? = null
         private set
-    val failed get() = failureHint != null
+    val failed get() = failureReason != null
     private var block = noSamples
     private var offset = 0
     private var phase = 0.0
@@ -305,11 +307,12 @@ internal class Deck(
         } catch (failure: Exception) {
             ensureActive()
             if (failure is UnsupportedAudio) directFailure = failure.hint
-            failureHint = directFailure ?: describeFailure(failure.diagnosticReason())
+            val reason = failure.diagnosticReason()
+            failureReason = reason
             val event = when {
+                source == null && reason == "timeout" -> "playback.resolve.timeout"
                 failure is StreamReadFailure -> "playback.stream.failed"
                 source != null -> "playback.decode.failed"
-                failure is TimeoutCancellationException -> "playback.resolve.timeout"
                 else -> "playback.resolve.failed"
             }
             if (failure !is kotlinx.coroutines.CancellationException || failure is TimeoutCancellationException)
@@ -345,6 +348,7 @@ internal class Deck(
             "incomplete" -> "音频传输中断，请检查网络后重试"
             "network", "connection", "dns", "tls" -> "暂时连不上音源，请检查网络或「播放与网络」中的代理设置"
             "service-unavailable", "rate-limited" -> "播放失败，音源服务繁忙，请稍后重试"
+            "lx-catalog-required" -> "LX 未找到对应版本，请启用目标平台的搜索和自动跨源匹配，或切换音源"
             "no-stream", "not-found" -> "平台没有提供可播放的版本，请换首歌或切换音源"
             else -> if (source != null) "播放失败，音频无法读取，请切换音源" else "播放失败，请检查音源或手动选择"
         }
@@ -374,7 +378,7 @@ internal class Deck(
             false -> 35_000L
         }
         if (!failed && !done && System.nanoTime() - waiting > timeoutMs * 1_000_000L) {
-            failureHint = describeFailure("timeout")
+            failureReason = "timeout"
             cancel()
             report("playback.buffer.timeout", null)
         }

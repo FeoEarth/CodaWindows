@@ -57,6 +57,10 @@ internal object LxScriptHttp {
             throw error
         } catch (error: LxQueryCancelled) {
             throw error
+        } catch (error: java.io.InterruptedIOException) {
+            // Keep the transport timeout available to the host even if the
+            // script turns its error callback into an empty musicUrl.
+            throw error
         } catch (error: IOException) {
             response.put("error", "音源网络请求失败")
         } catch (error: Exception) {

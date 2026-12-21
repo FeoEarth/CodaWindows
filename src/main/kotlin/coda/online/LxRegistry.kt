@@ -340,9 +340,10 @@ internal class LxRegistry(
     fun automaticTiers(song: Song) = availableTiers(song, automatic = true)
 
     fun availableTiers(song: Song, automatic: Boolean, catalogs: List<String> = emptyList()): List<Tier> {
-        if (!song.publicRecording() || !lxId.matches(song.id)) return emptyList()
+        if (!song.publicRecording()) return emptyList()
+        val canUseOriginal = song.hasLxId()
         return scripts.values.filter { it.enabled && it.runtime != null && (!automatic || it.automatic) }.flatMap { script ->
-            val direct = script.tiers(song.sourceId)
+            val direct = if (canUseOriginal) script.tiers(song.sourceId) else emptyList()
             val tiers = if (automatic && direct.isNotEmpty() || catalogs.isEmpty()) direct
                 else (direct + catalogs.flatMap(script::tiers)).distinct()
             tiers.map { Tier(Selection(it,script.id),"${script.name} · $it") }
@@ -396,13 +397,14 @@ private fun String.lxTag(name: String) = (lxTagPatterns[name] ?: Regex("@$name[ 
 
 private val lxHexId = Regex("lx:[0-9a-f]{64}")
 private val lxId = Regex("[a-zA-Z0-9_.-]{1,256}")
+internal fun Song.hasLxId() = lxId.matches(id)
 private val basicTokens = listOf("128k","320k","flac","flac24bit")
 private val kugouHash = Regex("[a-fA-F0-9]{32}")
 
 // musicUrl only needs catalog metadata. A cover can be a signed URL or have a
 // private path even without query parameters. Never forward that URL to script code.
 internal fun lxMusicInfo(song: Song, key: String): JSONObject {
-    require(song.publicRecording() && lxId.matches(song.id)) { "仅支持公开的在线歌曲" }
+    require(song.publicRecording() && song.hasLxId()) { "仅支持公开的在线歌曲" }
     val wire = song.wire()
     val data = wire.obj("data")
     val info = JSONObject().put("name",song.title).put("singer",song.artist.replace(" / ","、")).put("albumName",song.album)

@@ -75,6 +75,7 @@ internal class Gateway(val host: PluginHost, val lx: LxRegistry, override val lo
     val expiredLogins = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val rebuilding = Mutex()
     var invalidated: (String) -> Unit = {}
+    var savedLxMatches: SavedLxMatches? = null
     fun owner(source: String): PluginRecord = host.list().firstOrNull { it.owns(source) }
         ?: error("来源已停用或尚未安装")
     override fun source(id: String): Source = state.value.sources.singleOrNull { it.id == id } ?: error("来源不可用")

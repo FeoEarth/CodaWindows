@@ -84,7 +84,7 @@ internal class Client(
         if (event.key == MusicProxy.PREFERENCE) MusicProxy.enabled = preferences.getBoolean(MusicProxy.PREFERENCE, true)
         // Never serialize preference keys or values. Some keys include track IDs or account data.
         val group = when (event.key) {
-            "audioQuality", "audioQualityMetered", "playbackSourceMode", "sourceOrder", "preferSpatialAudio" -> "audio"
+            "audioQuality", "audioQualityMetered", "playbackSourceMode", "sourceOrder", "preferSpatialAudio", LX_RACE_PREFERENCE -> "audio"
             "lyrics.amll", "lyrics.match", "showLyricsTranslation", "ui.phonetic", "ui.furigana" -> "lyrics"
             "ui.theme", "artwork.anonymousDisplay" -> "appearance"
             "hotkeys", "notifications", "minimizeToTray", MusicProxy.PREFERENCE -> "system"
@@ -126,7 +126,9 @@ internal class Client(
         }
         streams.offline = library::offline
         streams.downloaded = library::downloadedAudio
+        gate.savedLxMatches = SavedLxMatches(library.state)
         streams.preferSpatialAudio = { preferences.getBoolean("preferSpatialAudio", false) }
+        streams.raceLx = { preferences.getBoolean(LX_RACE_PREFERENCE,true) }
         streams.mode = { preferences.get("playbackSourceMode", "auto") }
         streams.sourceOrder = { preferences.get("sourceOrder","").split(',') }
         streams.downloadPreference = { downloadPreference(preferences, streams.metered) }

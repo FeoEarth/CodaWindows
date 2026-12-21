@@ -44,6 +44,8 @@ internal fun Session.PlaybackSettings() = SettingsPage {
         PreferenceNote("仅用于显示受支持平台的公开封面，遵守网络授权和拒绝规则，不发送登录信息。")
     }
     settingGroup("播放") {
+        Pref(LX_RACE_PREFERENCE,"LX 双路错峰竞速",true)
+        PreferenceNote("自动选源时，首个 LX 脚本等待 1.5 秒仍未返回，就会尝试第二个。最多同时请求两个脚本，可能额外消耗额度。关闭后按顺序请求。")
         PreferenceLink(Page.Devices,R.Speaker)
         PreferenceLink(Page.Mix,R.GraphicEq)
         PreferenceLink(Page.CustomSources,R.Waves)

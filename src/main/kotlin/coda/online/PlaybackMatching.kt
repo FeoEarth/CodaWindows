@@ -2,10 +2,12 @@
 package coda.online
 
 import coda.core.AudioDurationMismatch
+import coda.core.CollectionState
 import coda.core.RecordingUnavailable
 import coda.core.Selection
 import coda.core.Song
 import coda.core.Tier
+import coda.diagnosticReason
 import coda.library.privateMetadata
 import coda.library.publicRecording
 import coda.lyrics.FastLruCache
@@ -18,33 +20,55 @@ import coda.plugins.LxAudio
 import coda.plugins.PluginFailure
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runInterruptible
 import org.json.JSONArray
+import java.lang.ref.WeakReference
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 // Coda 1e8deb6 CustomAudioSource / CustomSourceSongSearch. The active
 // registrations and the script's declared tiers determine the intersection.
-private fun Gateway.lxCatalogs(song: Song): List<String> {
+private class LxCatalog(val id: String, val saved: Song? = null)
+
+private fun Gateway.lxCatalogs(song: Song): List<LxCatalog> {
     val current = state.value
     if (current.plugins.none { it.lx && it.enabled } || !song.publicRecording()) return emptyList()
     val records = host.list()
-    return current.sources.mapNotNull { source ->
+    val online = current.sources.mapNotNull { source ->
         val id = source.id
         if (id == song.sourceId || source.problem != null || "searchSongs" !in source.members) return@mapNotNull null
         val owner = records.firstOrNull { it.owns(id) && it.installation == source.installation } ?: return@mapNotNull null
         val denied = owner.grants.deniedFeatures
-        id.takeIf { "search" !in denied && "automatic" !in denied &&
-            current.accounts.none { it.sourceId == id && it.id == owner.active(id) && it.expired } }
+        if ("search" in denied || "automatic" in denied ||
+            current.accounts.any { it.sourceId == id && it.id == owner.active(id) && it.expired }) return@mapNotNull null
+        LxCatalog(id)
     }
+    // Never use a saved entry to bypass an active catalog's permission,
+    // account, ambiguity or availability checks.
+    val saved = savedLxMatches?.find(song).orEmpty().mapNotNull { hit ->
+        if (records.any { it.owns(hit.sourceId) }) null else LxCatalog(hit.sourceId,hit)
+    }
+    return online + saved
 }
 
 internal fun Gateway.lxTiers(song: Song, automatic: Boolean = false): List<Tier> =
-    lx.availableTiers(song,automatic,lxCatalogs(song))
+    lx.availableTiers(song,automatic,lxCatalogs(song).map { it.id })
 
-internal data class MatchCatalog(val id: String, val identity: Triple<String,Long,String>) {
-    fun checkCurrent(gate: Gateway) {
+internal sealed interface MatchSource {
+    val id: String
+    fun checkCurrent(gate: Gateway)
+}
+
+private class SavedCatalog(override val id: String) : MatchSource {
+    override fun checkCurrent(gate: Gateway) {
+        check(gate.host.list().none { it.owns(id) }) { "匹配来源已变更" }
+    }
+}
+
+internal data class MatchCatalog(override val id: String, val identity: Triple<String,Long,String>) : MatchSource {
+    override fun checkCurrent(gate: Gateway) {
         check(gate.snapshot(id) == identity) { "匹配来源已变更" }
         if (identity.third.isNotEmpty() && gate.state.value.accounts.any {
             it.sourceId == id && it.id == identity.third && it.expired
@@ -52,7 +76,7 @@ internal data class MatchCatalog(val id: String, val identity: Triple<String,Lon
     }
 }
 
-internal class MatchedAudio(val audio: LxAudio, val catalog: MatchCatalog?, val tier: String)
+internal class MatchedAudio(val audio: LxAudio, val catalog: MatchSource?, val tier: String)
 
 internal const val PLAYBACK_CANDIDATES = 10
 private val recordingOrder = compareByDescending<LyricMatch> { it.confidence == LyricConfidence.Recording }
@@ -78,6 +102,41 @@ private fun PlaybackMetadata.rank(hits: List<Song>): RecordingResult? {
 
 internal fun playbackRecording(track: Track, hits: List<Song>): Song? =
     if (track.local || track.cloud) null else PlaybackMetadata(track).rank(hits)?.song
+
+// A musicUrl script needs a real ID on its own platform. Saved public songs
+// can supply one without starting a disabled plugin. Share one lookup across
+// the queued scripts, without retaining a previous library snapshot.
+internal class SavedLxMatches(private val library: StateFlow<CollectionState>) {
+    private class Lookup(val song: Song, state: CollectionState, val matches: List<Song>) {
+        val snapshot = WeakReference(state)
+    }
+    @Volatile private var last: Lookup? = null
+
+    fun find(song: Song): List<Song> {
+        if (!song.publicRecording() || song.durationMs <= 0 || song.artist.isBlank()) return emptyList()
+        val state = library.value
+        last?.let { if (it.snapshot.get() === state && it.song == song) return it.matches }
+        val title = song.title.trim()
+        val candidates = mutableMapOf<String,MutableMap<String,Song>>()
+        fun consider(hit: Song) {
+            if (hit.sourceId == song.sourceId || hit.sourceId == "local" || hit.durationMs <= 0 ||
+                !title.equals(hit.title.trim(),ignoreCase = true) || !hit.publicRecording() || !hit.hasLxId()) return
+            val versions = candidates.getOrPut(hit.sourceId) { linkedMapOf() }
+            if (versions.size <= PLAYBACK_CANDIDATES) versions.putIfAbsent(hit.id,hit)
+        }
+        state.favorites.forEach(::consider)
+        state.playlists.forEach { it.songs.forEach(::consider) }
+        val matches = if (candidates.isEmpty()) emptyList() else {
+            val metadata = PlaybackMetadata(song.recording())
+            candidates.values.mapNotNull { hits ->
+                // Never break a tie by truncating a long local list.
+                if (hits.size > PLAYBACK_CANDIDATES) null else metadata.rank(hits.values.toList())?.song
+            }
+        }
+        last = Lookup(song,state,matches)
+        return matches
+    }
+}
 
 internal class PlaybackMatching(private val gate: Gateway, private val sourceOrder: () -> List<String>) : AutoCloseable {
     private val catalog = MusicCatalog(gate)
@@ -166,7 +225,10 @@ internal class PlaybackMatching(private val gate: Gateway, private val sourceOrd
         accept: suspend (MatchedAudio) -> T,
     ): T {
         var failure: Exception? = null
-        suspend fun request(track: Song, choice: Selection, target: MatchCatalog?): T? {
+        fun remember(error: Exception) {
+            if (failure?.diagnosticReason() != "timeout") failure = error
+        }
+        suspend fun request(track: Song, choice: Selection, target: MatchSource?): T? {
             // Resolve serially, using the same matched ID. A preview cannot
             // win the script's slot just because it returned a URL first.
             val lower = if (automatic && allowLowerTier) gate.lx.lowerTiers(track.sourceId,choice) else emptyList()
@@ -179,7 +241,7 @@ internal class PlaybackMatching(private val gate: Gateway, private val sourceOrd
                     runInterruptible { gate.lx.resolveAudio(track,choice.copy(quality = tier),automatic,binding) }
                 } catch (e: PluginFailure) {
                     if (e.code != "no-stream" && e.code != "script") throw e
-                    failure = e
+                    remember(e)
                     if (e.code == "script") break
                     continue
                 }
@@ -190,22 +252,27 @@ internal class PlaybackMatching(private val gate: Gateway, private val sourceOrd
                     return accept(MatchedAudio(audio,target,tier))
                 } catch (e: AudioDurationMismatch) {
                     if (!automatic) throw e
-                    failure = e
+                    remember(e)
                     gate.log?.record("lx.duration.rejected",debug = true)
                 }
             }
             return null
         }
-        if (gate.lx.selectionFor(song.sourceId,selection,automatic = false) != null) {
+        if (song.hasLxId() && gate.lx.selectionFor(song.sourceId,selection,automatic = false) != null) {
             request(song,selection,null)?.let { return it }
         }
         val order = sourceOrder()
-        val catalogs = gate.lxCatalogs(song).mapNotNull { id ->
-            gate.lx.selectionFor(id,selection,automatic && allowLowerTier)?.let { id to it }
-        }.sortedWith(compareBy<Pair<String,Selection>> { order.indexOf(it.first).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE }
+        val catalogs = gate.lxCatalogs(song).mapNotNull { catalog ->
+            gate.lx.selectionFor(catalog.id,selection,automatic && allowLowerTier)?.let { catalog to it }
+        }.sortedWith(compareBy<Pair<LxCatalog,Selection>> { order.indexOf(it.first.id).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE }
             .thenBy { it.second.quality != selection.quality })
-        for ((id,choice) in catalogs) {
+        for ((catalog,choice) in catalogs) {
             checkBinding()
+            val id = catalog.id
+            if (catalog.saved != null) {
+                request(catalog.saved,choice,SavedCatalog(id))?.let { return it }
+                continue
+            }
             val target = MatchCatalog(id,gate.snapshot(id))
             if (!gate.allowed(id,"automatic")) continue
             // A failed catalog search (including a service or login refusal)
@@ -217,9 +284,10 @@ internal class PlaybackMatching(private val gate: Gateway, private val sourceOrd
                 currentCoroutineContext().ensureActive()
                 if (!error.transientLookupFailure() && (error !is PluginFailure || error.code == "cancelled")) throw error
                 target.checkCurrent(gate)
-                failure = error
+                remember(error)
                 continue
             } ?: continue
+            if (!hit.hasLxId()) continue
             request(hit,choice,target)?.let { return it }
         }
         throw failure ?: PluginFailure("no-stream","没有唯一匹配的录音")

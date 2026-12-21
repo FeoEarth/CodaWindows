@@ -1,0 +1,23 @@
+# Keep the default bug checks without prescribing Compose naming, file size or control flow.
+complexity:
+  active: false
+naming:
+  active: false
+empty-blocks:
+  EmptyFunctionBlock:
+    ignoreOverridden: true
+exceptions:
+  InstanceOfCheckForException: { active: false }
+  PrintStackTrace: { active: false }
+  SwallowedException: { active: false }
+  TooGenericExceptionCaught: { active: false }
+performance:
+  SpreadOperator: { active: false }
+style:
+  DestructuringDeclarationWithTooManyEntries: { active: false }
+  LoopWithTooManyJumpStatements: { active: false }
+  MagicNumber: { active: false }
+  MaxLineLength: { active: false }
+  ReturnCount: { active: false }
+  ThrowsCount: { active: false }
+  WildcardImport: { active: false }

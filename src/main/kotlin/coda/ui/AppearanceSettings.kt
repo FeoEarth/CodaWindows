@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package coda.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.*
+
+internal fun Session.setAnnotation(value: String) {
+    phonetic = value == "romaji"
+    furigana = value == "furigana"
+    prefs.putBoolean("ui.phonetic",phonetic)
+    prefs.putBoolean("ui.furigana",furigana)
+}
+
+internal fun Session.refreshLyricPreferences() {
+    translation = prefs.getBoolean("showLyricsTranslation", true)
+    phonetic = prefs.getBoolean("ui.phonetic", false)
+    furigana = prefs.getBoolean("ui.furigana", false)
+}
+
+@Composable
+internal fun Session.LyricSettings() = SettingsPage {
+    settingGroup("播放页") {
+        Toggle("显示翻译", translation, onChange = ::setTranslation)
+        Bar {
+            Line("歌词注释",Modifier.weight(1f))
+            val choices = mapOf("off" to "关闭","romaji" to "罗马音","furigana" to "日语汉字读音")
+            Choices(when { furigana -> "日语汉字读音"; phonetic -> "罗马音"; else -> "关闭" },
+                choices.map { (key,title) -> title to { setAnnotation(key) } })
+        }
+        Bar {
+            Line("歌词字体", Modifier.weight(1f))
+            val fonts = availableLyricFonts()
+            val options = remember(this@LyricSettings, fonts) {
+                if (fonts == null) emptyList() else (listOf("") + fonts).map { name ->
+                    name.ifEmpty { "系统默认" } to { lyricFont = name; prefs.put("ui.lyricFont", name) }
+                }
+            }
+            Choices(lyricFont.ifEmpty { "系统默认" }, options)
+        }
+        Toggle("逐字高亮", karaoke) { karaoke = it; prefs.putBoolean("ui.karaoke", it) }
+        SettingSlider("歌词字号", lyricSize, 16..42, "") { lyricSize = it; prefs.putInt("ui.lyricSize", it) }
+        PreferenceLink(Page.LyricSources, R.Language)
+        PreferenceNote("点击歌词可跳转播放。歌词不同步时，可在「时间校正」中调整。")
+    }
+    settingGroup("桌面歌词") {
+        Toggle("显示桌面歌词", overlay) { overlay = it }
+        Toggle("锁定桌面歌词位置", lyricLock) { lockLyrics(it) }
+        Toggle("水平居中", lyricCenter, onChange = ::centerLyrics)
+        Toggle("双行歌词", lyricDouble) { lyricDouble = it; prefs.putBoolean("ui.lyricDouble", it) }
+        SettingSlider("桌面歌词字号", overlaySize, 14..64, "") { overlaySize = it; prefs.putInt("ui.overlaySize", it) }
+        SettingSlider("背景不透明度", lyricOpacity, 0..100, "%") { lyricOpacity = it; prefs.putInt("ui.lyricOpacity", it) }
+        PreferenceNote("解锁后可拖动桌面歌词。")
+    }
+}
+
+private fun Session.centerLyrics(enabled: Boolean) {
+    lyricCenter = enabled
+    prefs.putBoolean("ui.lyricCenter", enabled)
+}
+
+@Composable
+internal fun Session.AppearanceSettings() = SettingsPage {
+    settingGroup("外观") {
+        val themes = listOf("跟随系统", "浅色", "深色")
+        Bar {
+            Line("主题", Modifier.weight(1f))
+            Segments(themes,theme.coerceIn(0,2)) { theme = it; prefs.putInt("ui.theme", it) }
+        }
+    }
+    settingGroup("播放器与性能") { PlayerGraphics() }
+    settingGroup("桌面歌词") {
+        Toggle("显示桌面歌词", overlay) { overlay = it }
+        if (overlay) Toggle("桌面歌词水平居中", lyricCenter, onChange = ::centerLyrics)
+        PreferenceNote("在屏幕上悬浮显示当前歌词，解锁后可拖动调整位置。")
+        PreferenceLink(Page.Lyrics,R.Lyrics)
+    }
+}

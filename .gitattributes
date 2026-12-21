@@ -1,0 +1,6 @@
+licenses/dependencies/** -whitespace
+native/**/licenses/** -whitespace
+native/plugins/native/quickjs/** -whitespace
+*.fp16 binary
+*.ttf binary
+gradlew.bat whitespace=cr-at-eol

@@ -1,0 +1,15 @@
+Eclipse Temurin 21.0.13.1+2 (Windows x64) / 对应源码
+
+The Windows x64 runtime is linked from the Temurin JDK. Run bash link-runtime.sh <Windows-JDK-directory> <new-output-directory> using JDK 21 jlink. The release and NOTICE here are from the JDK. The
+OpenJDK sources and Temurin build tooling correspond to the SOURCE and
+BUILD_SOURCE revisions in release. Unpack each archive with tar -xzf.
+Follow the build repository README for platform prerequisites. The JRE
+contains its module licenses under runtime/legal.
+
+https://github.com/adoptium/temurin21-binaries/releases/tag/jdk-21.0.13.1%2B2
+https://github.com/adoptium/jdk21u/tree/8799347eca78943c35c07c3b1842df37f0467f11
+https://github.com/adoptium/temurin-build/tree/8d9fd6fa96e5066571a13823b07c2934e5958d8b
+
+本包包含上游 OpenJDK 源码及 Temurin 构建脚本。版本依据随附的 release
+文件，与应用内由 link-runtime.sh 生成的模块化运行时 对应。解压两个 tar.gz 文件后按构建
+仓库 README 配置平台环境。各模块许可随运行时保留在 runtime/legal 下。

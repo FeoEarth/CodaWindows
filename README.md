@@ -1,1 +1,99 @@
-# CodaWindows
+<p align="center">
+  <img src="src/main/resources/icon.png" width="96" height="96" alt="Coda 应用图标">
+</p>
+
+<h1 align="center">Coda for Windows</h1>
+
+<p align="center">
+  <a href="https://github.com/Wow-CaiCai/Coda">Coda</a> 的非官方 Windows 移植版<br>
+  在同一个播放器里听本地音乐、管理跨平台歌单，让逐字歌词跟随音乐显示在桌面上。
+</p>
+
+<p align="center">
+  <strong><a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.0/Coda-0.1.0-windows-x64-installer.exe">下载 0.1.0 安装版</a></strong>
+  · <a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.0/Coda-0.1.0-windows-x64.zip">免安装 ZIP</a>
+  · <a href="https://github.com/FeoEarth/CodaWindows/releases/latest">最新版本</a>
+  · <a href="PRIVACY.md">隐私说明</a>
+  · <a href="https://github.com/FeoEarth/CodaWindows/issues">反馈问题</a>
+</p>
+
+## 安装与升级
+
+支持 **Windows 10 / 11 x64**。两个版本都包含 Java 运行时和音频解码器。网页登录和部分插件页面需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
+
+| 版本 | 首次使用 | 升级 |
+| --- | --- | --- |
+| 安装版 | 运行安装程序，选择安装位置和快捷方式 | 从托盘退出后运行新安装包，或在应用内更新 |
+| 免安装版 | 将 ZIP 完整解压到新文件夹，打开 `Coda.exe` | 退出后解压到另一个空文件夹，确认可用后再清理旧目录 |
+
+两版共用当前 Windows 用户的音乐库和设置。升级前建议备份重要数据。**当前安装包未使用 Authenticode 签名**，Windows 可能显示“未知发布者”。请从本仓库下载，用 PowerShell 对照 [SHA256SUMS](https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.0/SHA256SUMS) 核对对应文件的 SHA-256。
+
+```powershell
+Get-FileHash .\Coda-0.1.0-windows-x64-installer.exe -Algorithm SHA256
+```
+
+## 快速上手
+
+1. **听本地音乐**　首次打开时选择音乐文件或文件夹，也可以把歌曲拖进窗口。播放本地文件无需账号或插件。
+2. **搜索在线音乐**　在「设置 → 插件」添加可信的插件源或本地插件包，检查权限并启用。按 `Ctrl + F` 搜索。可用内容取决于插件、平台和账号权限。
+3. **看歌词**　点击底部曲目信息展开播放页，按 `Ctrl + L` 打开歌词，或按 `Ctrl + Shift + D` 显示桌面歌词。
+4. **切换播放设备**　点击播放栏的扬声器，选择输出设备与模式。想和其他应用同时出声时，保留默认的标准模式。
+
+**使用纯净直通前，请先调低耳放、功放或 DAC 的音量。** 直通模式绕过应用的软件音量和静音，设备还需支持音源的采样率与格式。
+
+## 功能一览
+
+| 功能 | 可以做什么 |
+| --- | --- |
+| 音乐库 | 扫描本地目录，按专辑或歌手浏览，管理收藏、歌单、下载与播放历史 |
+| 跨平台搜索 | 按来源筛选结果，比较同一录音的多个版本，切换音源与音质 |
+| 音频输出 | 使用 WASAPI 标准、高品质独占或纯净直通模式，按设备情况调节缓冲 |
+| 连续播放 | 调整队列顺序，使用淡入淡出、AutoMix 智能混音和定时停止 |
+| 歌词与桌面 | 查看逐字歌词、翻译和罗马音，使用迷你播放器、桌面歌词、系统媒体键和托盘菜单 |
+| 跨设备 | 手动备份和恢复资料，选择同步目录，在兼容设备间接力播放 |
+
+## 常见问题
+
+### 为什么只有本地音乐？
+
+应用不附带曲库或第三方平台插件。请先按[首次使用指南](docs/quickstart.md)安装并启用插件。已登录但看不到歌单时，在左上角确认对应账号已参与显示。
+
+### 如何检查更新？
+
+在「帮助 → 关于与检查更新」中手动检查，也可以开启每天自动检查。正式版默认只接收正式更新，下载无需 GitHub 令牌。离线校验和安装版回退见[更新说明](docs/update.md)。
+
+### 播放异常时如何反馈？
+
+先切回标准模式，检查系统默认输出设备。若仍能复现，请记录 Windows 版本、输出模式和操作步骤。可在「帮助 → 运行日志」开启 15 分钟详细诊断，再按本次启动和类别筛选。提交 [Issue](https://github.com/FeoEarth/CodaWindows/issues/new) 前，请删除账号、令牌、个人路径和带签名的链接。
+
+## 使用指南
+
+- [桌面操作与快捷键](docs/ui.md) · [播放设备与 AutoMix](docs/playback.md) · [音乐库、备份与接力](docs/library.md)
+- [插件与 LX 音源](docs/plugins.md) · [媒体缓存](docs/resources.md) · [Windows 集成与网页登录](docs/system.md)
+- [日志与性能排查](docs/diagnostics.md) · [数据与隐私](PRIVACY.md)
+
+## 从源码构建
+
+项目使用 Kotlin/JVM 和 Compose Desktop。请在 Linux x64 上准备 JDK 21、MinGW-w64、NSIS 等[构建工具](docs/build.md)。Gradle Wrapper 会下载匹配的 Gradle 版本。
+
+```bash
+git clone https://github.com/FeoEarth/CodaWindows.git
+cd CodaWindows
+./gradlew --dependency-verification=strict check installDist stageWindows
+scripts/release.sh
+(cd dist && sha256sum -c SHA256SUMS)
+```
+
+正式构建需要干净的 Git 工作树。安装包、免安装版、对应源码和校验清单位于 `dist/`。从源码 ZIP 构建时，请使用 `scripts/release.sh --candidate`。
+
+## 免责声明
+
+Coda Windows 是独立维护的第三方播放器，与原版 Coda 的发行方及各音乐平台没有隶属关系。请只安装可信插件，按需授予网络、账号和文件权限。第三方服务可能变更、停用或限制账号。音乐、封面和歌词等内容的权利归各自权利人所有，请遵守所在地法律及平台条款，仅播放和保存已获授权的内容。
+
+## 致谢与许可
+
+感谢 [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) 的作者和贡献者。Windows 版参考原版的桌面交互、播放机制和插件协议，部分 Kotlin 代码移植自 [FeoEarth/CodaAndroid](https://github.com/FeoEarth/CodaAndroid)。
+
+歌词与智能混音使用了 [MeloX](licenses/MeloX.md) 的部分实现和 [BeatNet](native/playback/licenses/BeatNet.md) 模型。插件运行环境基于 [QuickJS](licenses/QuickJS.md)，媒体解码使用 [FFmpeg](https://ffmpeg.org/)。
+
+本项目按 [GNU AGPL 3.0 或更高版本](LICENSE) 发布。第三方代码、模型和资源保留各自的许可与署名，详见 [NOTICE.md](NOTICE.md) 和 [licenses](licenses/)。

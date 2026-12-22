@@ -120,7 +120,7 @@ internal fun Session.MiniBar() {
             }
         }) {
         Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).height(40.dp).clip(small)
+            Row(Modifier.weight(1f).heightIn(min = 40.dp, max = 50.dp).clip(small)
                 .then(if (song == null) Modifier else Modifier.semantics { contentDescription = "展开正在播放" }
                     .action { runCommand(Command.Full) }),
                 Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
@@ -163,7 +163,10 @@ internal fun Session.Controls() {
                 Spacer(Modifier.width(10.dp))
             }
             Box(Modifier.weight(1f).height(52.dp)) {
-                Row(Modifier.fillMaxWidth().padding(top = 3.dp).height(40.dp).clip(small)
+                // Keep two lines above the seek track when larger text needs more room.
+                val largeText = LocalDisplayScale.current.font > 110
+                Row(Modifier.fillMaxWidth().padding(top = if (largeText) 1.dp else 3.dp)
+                    .height(if (largeText) 44.dp else 40.dp).clip(small)
                     .semantics { if (enabled) contentDescription = "展开正在播放" }
                     .then(if (enabled) Modifier.action { runCommand(Command.Full) } else Modifier),
                     horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {

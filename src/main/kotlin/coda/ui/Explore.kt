@@ -333,7 +333,7 @@ internal fun Session.Search(data: CollectionState, short: Boolean, inlineActions
     } }
     val pad = if (compactWindow) 16.dp else 24.dp
     Column(Modifier.fillMaxSize().padding(top = if (short) 2.dp else 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.widthIn(max = 1440.dp).fillMaxWidth().padding(horizontal = pad),
+        Row(Modifier.widthIn(max = feedMaxWidth).fillMaxWidth().padding(horizontal = pad),
             Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
             Field(query, "搜索歌曲、歌手、专辑、歌单", Modifier.weight(1f).height(if (short) 35.dp else 48.dp),
                 auto = true, search = true, prominent = true,
@@ -374,7 +374,7 @@ internal fun Session.Search(data: CollectionState, short: Boolean, inlineActions
         val terms = if (query.isBlank()) searches.toList() else emptyList()
         val hints = suggestions.filterNot { it in terms }
         if (terms.isNotEmpty() || hints.isNotEmpty()) LazyRow(
-            Modifier.widthIn(max = 1440.dp).fillMaxWidth().height(if (short) 36.dp else 48.dp),
+            Modifier.widthIn(max = feedMaxWidth).fillMaxWidth().height(if (short) 36.dp else 48.dp),
             state = key(query, platform) { rememberLazyListState() },
             contentPadding = PaddingValues(horizontal = pad), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -456,7 +456,7 @@ internal fun Session.Search(data: CollectionState, short: Boolean, inlineActions
         } else {
             if (tabs.size > 1) Segments(listOf("综合") + tabs.map { it.second },
                 if (combined) 0 else tabs.indexOf(tab) + 1,
-                Modifier.widthIn(max = 1440.dp).fillMaxWidth().padding(horizontal = pad)
+                Modifier.widthIn(max = feedMaxWidth).fillMaxWidth().padding(horizontal = pad)
                     .padding(top = if (hints.isEmpty() && !short) 16.dp else 4.dp), equalWidths = true) { index ->
                 r.combined = index == 0
                 if (index != 0) r.sort = index - 1

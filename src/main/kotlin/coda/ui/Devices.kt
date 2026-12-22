@@ -242,36 +242,34 @@ internal fun Session.DevicePicker(hit: Int = 34, named: Boolean = false) {
 @Composable
 internal fun Session.DevicesPanel(short: Boolean) {
     val id by player.endpoint.collectAsState()
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.widthIn(max = 760.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (!full && !short) PreferenceHeading("播放设备")
-            OutputModes(short)
-            Panel {
-                Title("音频输出", size = 15)
-                if (windows) {
-                    var version by remember { mutableIntStateOf(0) }
-                    val devices = outputs(version)
-                    val selected = devices.entries.find { if (id == null) it.system else it.id == id }
-                    var choose by remember { mutableStateOf(false) }
-                    Bar {
-                        Line(if (id == null) "跟随系统" else "固定设备", Modifier.weight(1f))
-                        Glyph(R.Refresh, "刷新设备列表") { version++ }
-                        Box {
-                            Pill("选择输出", R.ExpandMore) { choose = true }
-                            if (choose) OutputPanel(devices,{ choose = false },settings = false)
-                        }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (!full && !short) PreferenceHeading("播放设备")
+        OutputModes(short)
+        Panel {
+            Title("音频输出", size = 15)
+            if (windows) {
+                var version by remember { mutableIntStateOf(0) }
+                val devices = outputs(version)
+                val selected = devices.entries.find { if (id == null) it.system else it.id == id }
+                var choose by remember { mutableStateOf(false) }
+                Bar {
+                    Line(if (id == null) "跟随系统" else "固定设备", Modifier.weight(1f))
+                    Glyph(R.Refresh, "刷新设备列表") { version++ }
+                    Box {
+                        Pill("选择输出", R.ExpandMore) { choose = true }
+                        if (choose) OutputPanel(devices,{ choose = false },settings = false)
                     }
-                    val problem = devices.issue ?: if (selected != null) null
-                        else if (id == null) "系统默认设备不可用" else "指定设备已断开，请重新连接或切换输出"
-                    Text(problem ?: selected?.name.orEmpty(), color = if (selected == null && devices.issue == null)
-                        colors.error else colors.onSurface, fontSize = 13.sp, lineHeight = 18.sp)
-                    Text("固定设备断开时暂停播放，避免声音从其他设备传出。",
-                        color = colors.onSurfaceVariant, fontSize = 12.sp, lineHeight = 17.sp)
-                    Pill("打开系统声音设置", Mirror.OpenInNew) { openWindowsSettings(WindowsSettings.Sound) }
-                } else Text("开发环境使用 Java Sound 默认设备。Windows 支持选择 WASAPI 输出。",
-                    color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp)
-            }
-            Panel { PlayerGraphics() }
+                }
+                val problem = devices.issue ?: if (selected != null) null
+                    else if (id == null) "系统默认设备不可用" else "指定设备已断开，请重新连接或切换输出"
+                Text(problem ?: selected?.name.orEmpty(), color = if (selected == null && devices.issue == null)
+                    colors.error else colors.onSurface, fontSize = 13.sp, lineHeight = 18.sp)
+                Text("固定设备断开时暂停播放，避免声音从其他设备传出。",
+                    color = colors.onSurfaceVariant, fontSize = 12.sp, lineHeight = 17.sp)
+                Pill("打开系统声音设置", Mirror.OpenInNew) { openWindowsSettings(WindowsSettings.Sound) }
+            } else Text("开发环境使用 Java Sound 默认设备。Windows 支持选择 WASAPI 输出。",
+                color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp)
         }
+        Panel { PlayerGraphics() }
     }
 }

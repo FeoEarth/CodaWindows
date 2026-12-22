@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package coda.ui
 
+import androidx.compose.ui.unit.dp
 import coda.core.Category
 import coda.core.Entry
 import coda.core.Song
@@ -78,6 +79,17 @@ class DetailHeaderTest {
         assertEquals(208f, paneArtworkSize(272f, 512f, true))
         assertEquals(234f, paneArtworkSize(272f, 512f, false))
         assertEquals(280f, paneArtworkSize(344f, 820f, true))
+    }
+
+    @Test fun tallPanesKeepTheArtworkAndActionsNearTheSearchField() {
+        for (search in listOf(false, true)) {
+            val header = paneHeaderHeight(800.dp, 280.dp, search)
+            assertEquals(header, paneHeaderHeight(2160.dp, 280.dp, search))
+            assertTrue(header in 460.dp..540.dp)
+            assertEquals(0.dp, paneHeaderHeight(16.dp, 112.dp, search))
+        }
+        assertEquals(404.dp, paneHeaderHeight(480.dp, 176.dp, true))
+        assertEquals(448.dp, paneHeaderHeight(480.dp, 228.dp, false))
     }
 
     @Test fun malformedRawMetadataDoesNotCrashUiHelpers() {

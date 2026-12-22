@@ -200,6 +200,15 @@ internal class Session(val app: Desktop, val window: Window, val scope: Coroutin
     val prefs = app.preferences
     var importDefaults: Set<ImportDefault> by mutableStateOf(ImportDefault.read(prefs))
     val graphics = PlayerGraphicsSettings(prefs)
+    var displayScale by mutableStateOf(DisplayScale.read(prefs))
+        private set
+
+    fun changeDisplayScale(next: DisplayScale) {
+        if (next == displayScale) return
+        next.store(prefs)
+        displayScale = next
+    }
+
     var terms by mutableStateOf(prefs.getInt("disclaimer.acceptedVersion", 0) >= 1)
     var onboarded by mutableStateOf(prefs.getBoolean("onboarding.completed", false))
     val online = app.online

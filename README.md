@@ -10,12 +10,17 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.3/Coda-0.1.3-windows-x64-installer.exe">下载 0.1.3 安装版</a></strong>
-  · <a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.3/Coda-0.1.3-windows-x64.zip">免安装 ZIP</a>
+  <strong><a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.4/Coda-0.1.4-windows-x64-installer.exe">下载 0.1.4 安装版</a></strong>
+  · <a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.4/Coda-0.1.4-windows-x64.zip">免安装 ZIP</a>
   · <a href="https://github.com/FeoEarth/CodaWindows/releases/latest">最新版本</a>
   · <a href="PRIVACY.md">隐私说明</a>
   · <a href="https://github.com/FeoEarth/CodaWindows/issues">反馈问题</a>
 </p>
+
+## 0.1.4 更新
+
+- **自定义界面和字号**　在「设置 → 外观与性能 → [界面与字体](docs/ui.md#界面与字体)」调整主窗口的整体比例，或只放大文字。两项设置会分别保存，也可以一键恢复默认大小。
+- **改善宽屏排版**　宽窗口下的设置目录分成两栏，详情页居中，两侧留白也能滚动。浏览页会根据窗口宽度调整正文字号、列表间距和封面大小。
 
 ## 0.1.3 更新
 
@@ -38,10 +43,10 @@
 | 安装版 | 运行安装程序，选择安装位置和快捷方式 | 从托盘退出后运行新安装包，或在应用内更新 |
 | 免安装版 | 将 ZIP 完整解压到新文件夹，打开 `Coda.exe` | 退出后解压到另一个空文件夹，确认可用后再清理旧目录 |
 
-两版共用当前 Windows 用户的音乐库和设置。升级前建议备份重要数据。**当前安装包未使用 Authenticode 签名**，Windows 可能显示“未知发布者”。请从本仓库下载，用 PowerShell 对照 [SHA256SUMS](https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.3/SHA256SUMS) 核对对应文件的 SHA-256。
+两版共用当前 Windows 用户的音乐库和设置。升级前建议备份重要数据。**当前安装包未使用 Authenticode 签名**，Windows 可能显示“未知发布者”。请从本仓库下载，用 PowerShell 对照 [SHA256SUMS](https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.4/SHA256SUMS) 核对对应文件的 SHA-256。
 
 ```powershell
-Get-FileHash .\Coda-0.1.3-windows-x64-installer.exe -Algorithm SHA256
+Get-FileHash .\Coda-0.1.4-windows-x64-installer.exe -Algorithm SHA256
 ```
 
 ## 快速上手

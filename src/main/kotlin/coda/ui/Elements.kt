@@ -198,9 +198,11 @@ internal fun Blank(icon: ImageVector, title: String, note: String, action: @Comp
     }
 }
 
+internal val feedMaxWidth = 1440.dp
+
 @Composable
 internal fun Feed(state: LazyListState = rememberLazyListState(), inset: Int = 24,
-                  bottom: Int = 0, limit: Dp = 1440.dp, content: LazyListScope.() -> Unit) {
+                  bottom: Int = 0, limit: Dp = feedMaxWidth, content: LazyListScope.() -> Unit) {
     val session = LocalSession.current
     LaunchedEffect(session, state) {
         var moving = false
@@ -217,8 +219,11 @@ internal fun Feed(state: LazyListState = rememberLazyListState(), inset: Int = 2
     }
     BoxWithConstraints(Modifier.fillMaxSize(),contentAlignment = Alignment.TopCenter) {
         val pad = if (maxWidth < 760.dp) minOf(inset,16).dp else inset.dp
-        LazyColumn(Modifier.widthIn(max = limit).fillMaxSize(),state,
-            PaddingValues(pad, 8.dp, if (inset == 0) 10.dp else pad,
+        // Keep the whole viewport scrollable, including the margins of a centered list.
+        val margin = ((maxWidth - limit) / 2).coerceAtLeast(0.dp)
+        val end = if (inset == 0) 10.dp else pad
+        LazyColumn(Modifier.fillMaxSize(),state,
+            PaddingValues(margin + pad, 8.dp, margin + end,
                 maxOf(bottom.dp, LocalBottomClearance.current)),content = content)
         VerticalScrollbar(rememberScrollbarAdapter(state),Modifier.align(Alignment.CenterEnd).fillMaxHeight())
     }

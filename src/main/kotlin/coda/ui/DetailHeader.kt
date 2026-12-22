@@ -26,10 +26,19 @@ import java.time.ZoneId
 internal fun detailArtworkSize(width: Float): Float =
     if (width < 700) (width * .28f).coerceIn(112f, 200f) else (width * .30f).coerceIn(200f, 240f)
 
+private val paneTextAndActions = 228.dp
+
 internal fun paneArtworkSize(innerWidth: Float, height: Float, search: Boolean): Float {
     val chrome = if (search) 76f else 24f
-    val textAndActions = if (height < 480f) 196f else 228f
+    val textAndActions = if (height < 480f) 196f else paneTextAndActions.value
     return minOf(280f, (innerWidth * .86f).roundToInt().toFloat(), height - chrome - textAndActions).coerceAtLeast(112f)
+}
+
+// Center within the space needed by the cover and controls. On tall screens
+// centering in the whole pane can put the cover below the last visible song.
+internal fun paneHeaderHeight(height: Dp, cover: Dp, search: Boolean): Dp {
+    val reserved = if (search) 76.dp else 32.dp
+    return (height - reserved).coerceIn(0.dp, cover + paneTextAndActions)
 }
 
 internal fun detailMetadata(entry: Entry?, songs: List<Song>, more: Boolean): String {
@@ -169,8 +178,7 @@ internal fun Session.DetailHeader(
             }
         }
         if (pane != null) {
-            val reserved = if (hasSearch) 76.dp else 32.dp
-            Column(Modifier.fillMaxWidth().heightIn(min = (pane - reserved).coerceAtLeast(0.dp)),
+            Column(Modifier.fillMaxWidth().heightIn(min = paneHeaderHeight(pane, cover, hasSearch)),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Cover(image, Modifier.size(cover).clip(if (artist) CircleShape else RoundedCornerShape(16.dp)),
                     large = true, thumbnail = cover)

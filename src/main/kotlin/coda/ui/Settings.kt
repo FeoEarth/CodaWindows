@@ -17,7 +17,7 @@ internal class SettingsSection(val name: String, val links: List<SettingsLink>)
 // Windows components, run a plugin or instantiate icons below the viewport.
 private val directory = listOf(
     SettingsSection("常用设置", listOf(
-        SettingsLink(Page.Appearance, "主题 深色 浅色 模糊 玻璃 液态玻璃 毛玻璃 透明度 减少透明度 折射 边缘色散 交互动效 动效 播放页背景 背景画质 动态背景 流动背景 图形接口 渲染 GPU 加速 GPU加速 硬件加速 显卡 省电 流畅 均衡 高画质 Direct3D OpenGL CPU 画质 质量 性能 后台内存优化 后台省内存 内存占用 150 MB 低功耗 静态 无操作检测 无交互 等待时间 空闲时间 闲置 暂停动画 频谱") { R.Palette },
+        SettingsLink(Page.Appearance, "主题 深色 浅色 界面缩放 缩放比例 字体大小 界面字号 文字大小 放大 缩小 高分屏 DPI 模糊 玻璃 液态玻璃 毛玻璃 透明度 减少透明度 折射 边缘色散 交互动效 动效 播放页背景 背景画质 动态背景 流动背景 图形接口 渲染 GPU 加速 GPU加速 硬件加速 显卡 省电 流畅 均衡 高画质 Direct3D OpenGL CPU 画质 质量 性能 后台内存优化 后台省内存 内存占用 150 MB 低功耗 静态 无操作检测 无交互 等待时间 空闲时间 闲置 暂停动画 频谱") { R.Palette },
         SettingsLink(Page.Shortcuts, "按键 键盘") { R.Keyboard },
         SettingsLink(Page.Network, "音质偏好 期望音质 下载 计费 全景声 封面 系统代理 Proxy 直连") { R.Headphones },
         SettingsLink(Page.Mix, "AutoMix 混音 响度 均衡 交叉淡化 过渡 预加载") { R.GraphicEq },
@@ -64,19 +64,27 @@ internal fun PlatformState.pluginSummary(): String {
     }
 }
 
+// Keep each section together, with the original directory order down each column.
+internal fun settingsColumns(sections: List<SettingsSection>): List<List<SettingsSection>> =
+    if (sections.isEmpty()) emptyList() else sections.chunked((sections.size + 1) / 2)
+
 @Composable
-internal fun Session.SettingsHome(page: Route, syncDir: String) {
+internal fun Session.SettingsHome(page: Route, syncDir: String) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val state by online.state.collectAsState()
     // A QR login must survive recycling of the account section.
     val startLogin = loginPresenter(state)
     val filter = page.filter
     val sections = remember(filter) { settingsSections(filter) }
-    PreferenceFeed {
+    val layout = LocalPageLayout.current
+    val spacious = layout.spaciousDirectory(maxHeight - LocalBottomClearance.current)
+    PreferenceFeed(limit = layout.directoryWidth) {
         item(key = "heading") {
             Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 14.dp),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Title(page.page.label, Modifier.weight(1f), 25)
-                Field(filter, "搜索设置", Modifier.widthIn(max = 300.dp).fillMaxWidth(.68f), search = true,
+                val searchWidth = if (layout.wide) Modifier.width(320.dp)
+                    else Modifier.widthIn(max = 300.dp).fillMaxWidth(.68f)
+                Field(filter, "搜索设置", searchWidth, search = true,
                     submit = { sections.singleOrNull()?.links?.singleOrNull()?.let { go(it.page) } }) {
                     page.filter = it
                     page.scroll.requestScrollToItem(0)
@@ -85,26 +93,44 @@ internal fun Session.SettingsHome(page: Route, syncDir: String) {
         }
         if (filter.isBlank()) item(key = "accounts") { SettingsAccounts(state, startLogin) }
         if (sections.isEmpty()) item { PreferenceNote("没有匹配的设置，试试「音质」或「桌面歌词」。") }
-        for (section in sections) item(key = section.name) {
-            if (filter.isNotBlank()) Title(section.name, Modifier.padding(start = 6.dp, bottom = 7.dp), 15)
-            PreferenceLinks {
-                for (link in section.links) key(link.page) {
-                    val status = when (link.page) {
-                        Page.Appearance -> "主题、液态玻璃、动效与 GPU"
-                        Page.Devices -> audioRoute.mode.title
-                        Page.Mix -> if (directOutput) "直通中 · 已停用"
-                            else if (playbackLayout().autoMix) "AutoMix · 已开启" else "AutoMix · 已关闭"
-                        Page.Plugins -> remember(state.plugins) { state.pluginSummary() }
-                        Page.Sync -> when (syncDir) {
-                            "" -> "已关闭"
-                            ":icloud:" -> "iCloud Drive"
-                            else -> "共享文件夹"
+        else if (layout.wide) item(key = "directory") {
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(PageLayout.columnGap)) {
+                for (column in remember(sections) { settingsColumns(sections) }) {
+                    Column(Modifier.weight(1f)) {
+                        for (section in column) key(section.name) {
+                            SettingsGroup(section, state, syncDir, showHeading = spacious || filter.isNotBlank())
                         }
-                        else -> ""
                     }
-                    PreferenceLink(link.page, link.icon(), status)
                 }
+                if (sections.size == 1) Spacer(Modifier.weight(1f))
             }
+        } else for (section in sections) item(key = section.name) {
+            SettingsGroup(section, state, syncDir, showHeading = filter.isNotBlank())
+        }
+    }
+}
+
+@Composable
+private fun Session.SettingsGroup(
+    section: SettingsSection, state: PlatformState, syncDir: String, showHeading: Boolean,
+) {
+    if (showHeading) Title(section.name, Modifier.padding(start = 6.dp, bottom = 7.dp), 15)
+    PreferenceLinks {
+        for (link in section.links) key(link.page) {
+            val status = when (link.page) {
+                Page.Appearance -> "主题、缩放、字体与液态玻璃"
+                Page.Devices -> audioRoute.mode.title
+                Page.Mix -> if (directOutput) "直通中 · 已停用"
+                    else if (playbackLayout().autoMix) "AutoMix · 已开启" else "AutoMix · 已关闭"
+                Page.Plugins -> remember(state.plugins) { state.pluginSummary() }
+                Page.Sync -> when (syncDir) {
+                    "" -> "已关闭"
+                    ":icloud:" -> "iCloud Drive"
+                    else -> "共享文件夹"
+                }
+                else -> ""
+            }
+            PreferenceLink(link.page, link.icon(), status, compact = !showHeading)
         }
     }
 }

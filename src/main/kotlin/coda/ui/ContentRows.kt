@@ -215,7 +215,7 @@ internal val LocalDetailPaneHeight = staticCompositionLocalOf<Dp?> { null }
 @Composable
 internal fun Session.CollectionPage(
     split: Boolean,
-    limit: Dp = 1440.dp,
+    limit: Dp = feedMaxWidth,
     tracks: TrackRows? = null,
     header: @Composable () -> Unit,
     content: LazyListScope.(columns: Int) -> Unit,
@@ -231,7 +231,9 @@ internal fun Session.CollectionPage(
             }
         } else {
             val height = (maxHeight - LocalBottomClearance.current).coerceAtLeast(1.dp)
-            Row(Modifier.fillMaxSize()) {
+            // Center both panes as a unit. Otherwise the flexible gap between
+            // the fixed sidebar and the capped list grows with the monitor.
+            Row(Modifier.align(Alignment.TopCenter).widthIn(max = layout.sidebar.dp + limit).fillMaxSize()) {
                 // The header stays in place during list scrolling. Low-height windows
                 // have a separate overflow scroll so every action remains reachable.
                 val scroll = rememberScrollState()
@@ -273,8 +275,10 @@ internal fun ShelfPaging(state: LazyListState, revision: Any, load: () -> Unit) 
 }
 
 internal fun catalogColumns(width: Float, side: Int = 178): Int {
-    val inset = if (width < 760f) 16 else 24
-    return ((width - 2 * inset + 16) / (side + 16)).toInt().coerceAtLeast(1)
+    // The scrollable viewport includes the margins outside the card grid.
+    val content = minOf(width, feedMaxWidth.value)
+    val inset = if (content < 760f) 16 else 24
+    return ((content - 2 * inset + 16) / (side + 16)).toInt().coerceAtLeast(1)
 }
 
 @Composable

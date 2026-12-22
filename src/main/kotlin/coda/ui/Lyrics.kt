@@ -330,6 +330,19 @@ private fun Session.annotation(line: LyricLine?): String? = remember(line, phone
 
 @Composable
 internal fun Session.LyricPane(playback: Playback, split: Boolean = false) {
+    // Lyrics have their own size control. Keep window zoom and the OS text scale.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val font = LocalDisplayScale.current.font
+    val lyrics = remember(density, font) {
+        if (font == 100) density else Density(density.density, density.fontScale / (font / 100f))
+    }
+    CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides lyrics) {
+        LyricPaneContent(playback, split)
+    }
+}
+
+@Composable
+private fun Session.LyricPaneContent(playback: Playback, split: Boolean) {
     // Timed rows will follow the live position when the main window returns.
     // Leave a manually scrolled plain-text transcript in place. The desktop
     // overlay owns its own cursor and reveal clock.

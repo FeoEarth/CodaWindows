@@ -166,7 +166,7 @@ internal fun Session.Details() {
     SelectKeys(filtered)
     val gridColumns = rememberCatalogColumns(r.scroll)
     val artistSongs = r.scrolls.getOrPut("artistSongs") { LazyListState() }
-    CollectionPage(collection, tracks = trackRows, limit = if (song == null) 1440.dp else 944.dp, header = {
+    CollectionPage(collection, tracks = trackRows, limit = if (song == null) feedMaxWidth else 944.dp, header = {
             if (song != null) {
                 ContentGroup {
                     Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {

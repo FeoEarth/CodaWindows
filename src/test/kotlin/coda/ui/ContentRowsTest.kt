@@ -58,9 +58,9 @@ class ContentRowsTest {
     }
 
     @Test fun catalogGridReservesBothFeedInsetsAndTheGapsBetweenCards() {
-        for (width in 320..1440) for (side in listOf(128, 178)) {
+        for (width in 320..5120) for (side in listOf(128, 178)) {
             val columns = catalogColumns(width.toFloat(), side)
-            val available = width - if (width < 760) 32 else 48
+            val available = minOf(width, 1440) - if (width < 760) 32 else 48
             assertTrue(columns * (side + 16) - 16 <= available)
             assertTrue((columns + 1) * (side + 16) - 16 > available)
         }

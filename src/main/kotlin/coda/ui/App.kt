@@ -161,10 +161,10 @@ private fun SessionWindow(s: Session, app: Desktop, window: Window) {
             // The outer layer includes the player and its chrome. Dialogs and popups
             // render in separate Compose layers and must not sample themselves.
             val backdrop = Modifier.glassSource(LocalPanelGlass.current, colors.background)
-            Box(Modifier.fillMaxSize().focusInput().dragAndDropTarget({ it.dragData() is DragData.FilesList }, drop)
-                .focusRequester(keyboard).focusable()) {
+            ScaledWindow(s.displayScale, Modifier.focusInput().dragAndDropTarget({ it.dragData() is DragData.FilesList }, drop)
+                .focusRequester(keyboard).focusable()) { client ->
                 Box(Modifier.fillMaxSize().then(backdrop)) {
-                    s.BrowserAndPlayer()
+                    s.BrowserAndPlayer(client)
                     if (!s.full && (s.queue || s.lyricSide)) key(s.queue) {
                         SidePanelFocus(s) {
                             if (s.queue) s.Queue() else s.SideLyrics()
@@ -220,7 +220,7 @@ private fun SidePanelFocus(session: Session, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Session.BrowserAndPlayer() {
+private fun Session.BrowserAndPlayer(client: DpSize) {
     // Preserve the route subtree across player visits. In particular, closing the
     // player must not reissue requests, lose text selection or restart a pending edit.
     val motion = detailMotion
@@ -236,8 +236,8 @@ private fun Session.BrowserAndPlayer() {
     val opacity = transition.animateFloat(transitionSpec = {
         if (!motion) snap() else if (targetState) tween(160) else tween(180, delayMillis = 150)
     }, label = "淡入") { if (it) 1f else 0f }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val chrome = windowChrome(maxWidth, maxHeight)
+    Box(Modifier.fillMaxSize()) {
+        val chrome = windowChrome(client.width, client.height)
         SideEffect { compactWindow = chrome.compact }
         val hidden = if (full) Modifier.clearAndSetSemantics { }
             .focusProperties { onEnter = { cancelFocusChange() } }.focusGroup() else Modifier
@@ -327,8 +327,10 @@ private fun Session.Shell(chrome: WindowChrome) {
                         PanelClose({ dismissed = true }, "关闭扫描提示")
                     }
                 }
-                SelectionBar()
-                Box(Modifier.fillMaxSize()) { Destination(data, chrome.short, chrome.inlineSearchActions) }
+                PageContent(chrome.width) {
+                    SelectionBar()
+                    Box(Modifier.fillMaxSize()) { Destination(data, chrome.short, chrome.inlineSearchActions) }
+                }
             }
             if (flow) {
                 val name = when (route.page) {
@@ -370,7 +372,7 @@ private fun Session.Destination(data: CollectionState, short: Boolean, inlineSea
             Page.Transfer -> TransferPanel()
             Page.Matching -> MatchingPanel()
             Page.LyricSources -> LyricSourcesPanel()
-            Page.Devices -> Feed(route.scroll) { item { DevicesPanel(short) } }
+            Page.Devices -> PreferenceFeed { item { DevicesPanel(short) } }
             Page.Logs -> LogsPanel()
             Page.iCloud -> SyncPanel()
             Page.Update -> About()

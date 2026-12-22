@@ -70,6 +70,22 @@ internal fun Session.AppearanceSettings() = SettingsPage {
             Segments(themes,theme.coerceIn(0,2)) { theme = it; prefs.putInt("ui.theme", it) }
         }
     }
+    settingGroup("界面与字体") {
+        SettingSlider("界面缩放", displayScale.zoom, DisplayScale.zoomRange, "%") {
+            changeDisplayScale(displayScale.copy(zoom = it))
+        }
+        SettingSlider("字体大小", displayScale.font, DisplayScale.fontRange, "%") {
+            changeDisplayScale(displayScale.copy(font = it))
+        }
+        val applied = LocalDisplayScale.current
+        Bar {
+            val note = if (applied.zoom < displayScale.zoom)
+                "窗口较小，当前按 ${applied.zoom}% 显示。放大窗口后会自动恢复所选比例。"
+            else "界面缩放同时调整文字和控件。字体大小只调整文字。"
+            PreferenceNote(note, Modifier.weight(1f))
+            Pill("恢复默认大小", enabled = displayScale != DisplayScale()) { changeDisplayScale(DisplayScale()) }
+        }
+    }
     settingGroup("播放器与性能") { PlayerGraphics() }
     settingGroup("桌面歌词") {
         Toggle("显示桌面歌词", overlay) { overlay = it }

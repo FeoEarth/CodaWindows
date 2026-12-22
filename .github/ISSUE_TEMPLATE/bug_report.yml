@@ -1,0 +1,38 @@
+name: 问题反馈
+description: 报告闪退、播放异常或其他可以复现的问题
+body:
+  - type: markdown
+    attributes:
+      value: 这里的反馈公开可见。请先移除截图和日志中的账号、Cookie、令牌、私人链接和个人文件路径。
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本和安装来源
+      placeholder: 例如 0.1.3 正式版，GitHub Release 安装版（EXE）或免安装版（ZIP）
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Windows 版本
+      placeholder: 例如 Windows 11 24H2（可运行 winver 查看）
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从哪个页面开始？若涉及插件或音源，请写明名称和版本，无需上传脚本。若涉及播放，也可注明音频设备和输出模式。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期结果与实际表现
+      description: 请说明希望看到什么、实际发生了什么，以及出现频率。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 已脱敏的截图或相关日志片段

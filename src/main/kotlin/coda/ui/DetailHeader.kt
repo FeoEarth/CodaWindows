@@ -47,6 +47,7 @@ internal fun detailMetadata(entry: Entry?, songs: List<Song>, more: Boolean): St
     val complete = !more && (count == null || count == songs.size.toLong())
     return listOfNotNull(
         when {
+            entry?.category == Category.PLAYLIST && !more && !complete && songs.isNotEmpty() -> "已载入 ${songs.size} 首歌曲"
             count != null -> "$count 首歌曲"
             more -> "已载入 ${songs.size} 首歌曲"
             songs.isNotEmpty() || entry == null -> "${songs.size} 首歌曲"

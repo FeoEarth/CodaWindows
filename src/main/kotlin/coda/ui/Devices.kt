@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import coda.playback.*
+import coda.system.WindowsSettings
 import kotlinx.coroutines.*
 
 private data class Outputs(val entries: List<Endpoint>, val issue: String?)
@@ -204,7 +205,7 @@ private fun Session.CodaOutputFrame(first: FocusRequester, settings: Boolean, cl
             }
             if (settings) {
                 HorizontalDivider(Modifier.padding(horizontal = 14.dp,vertical = 6.dp), color = colors.outlineVariant)
-                if (windows) Menu("声音设置…", Mirror.OpenInNew) { close(); soundSettings() }
+                if (windows) Menu("声音设置…", Mirror.OpenInNew) { close(); openWindowsSettings(WindowsSettings.Sound) }
                 if (full) Menu("背景与画质", R.Palette) { close(); openGraphics() }
                 Menu("播放设备设置", R.Settings) { close(); go(Page.Devices) }
             }
@@ -266,17 +267,11 @@ internal fun Session.DevicesPanel(short: Boolean) {
                         colors.error else colors.onSurface, fontSize = 13.sp, lineHeight = 18.sp)
                     Text("固定设备断开时暂停播放，避免声音从其他设备传出。",
                         color = colors.onSurfaceVariant, fontSize = 12.sp, lineHeight = 17.sp)
-                    Pill("打开系统声音设置", Mirror.OpenInNew) { soundSettings() }
+                    Pill("打开系统声音设置", Mirror.OpenInNew) { openWindowsSettings(WindowsSettings.Sound) }
                 } else Text("开发环境使用 Java Sound 默认设备。Windows 支持选择 WASAPI 输出。",
                     color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp)
             }
             Panel { PlayerGraphics() }
         }
-    }
-}
-
-private fun Session.soundSettings() = work {
-    withContext(Dispatchers.IO) {
-        java.awt.Desktop.getDesktop().browse(java.net.URI("ms-settings:sound"))
     }
 }

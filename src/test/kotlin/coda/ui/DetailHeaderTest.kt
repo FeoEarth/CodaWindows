@@ -44,6 +44,14 @@ class DetailHeaderTest {
         assertEquals("0 首歌曲", detailMetadata(null, emptyList(), false))
     }
 
+    @Test fun playlistShowsActualLoadedCountWhenAnOlderSummaryListsMoreTracks() {
+        val playlist = Entry("source", Category.PLAYLIST, "42", "喜欢",
+            raw = """{"isLiked":true,"trackCount":856,"playCount":6672}""")
+        val tracks = List(852) { Song("source", it.toString(), "曲目") }
+        assertEquals("已载入 852 首歌曲 · 6672 次播放", detailMetadata(playlist, tracks, false))
+        assertEquals("856 首歌曲 · 6672 次播放", detailMetadata(playlist, tracks, true))
+    }
+
     @Test fun artistStatsRequireActualProviderFields() {
         val entry = Entry("source", Category.ARTIST, "3", "Artist", raw = """{"musicSize":262,"albumSize":75}""")
         assertEquals("262 首歌曲 · 75 张专辑", detailMetadata(entry, emptyList(), false))

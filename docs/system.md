@@ -8,6 +8,12 @@
 
 `native/system/desktop.cpp` 在独立 STA 的隐藏顶层窗口中接收热键、电源挂起和恢复事件，以 `ISystemMediaTransportControlsInterop.GetForWindow` 连接系统媒体控件。媒体按钮和进度请求回到播放器，歌曲、艺术家、专辑、播放状态、时长、位置和本地封面由应用推送。向系统提供的时间单位是 100 纳秒。只有本地盘符的图片路径会进入缩略图接口。MinGW 的头文件未覆盖部分 WinRT 接口，源文件按 Windows 元数据声明所用前缀，目标限定为 x64。系统媒体接口不可用时，热键和托盘仍可单独工作。
 
+## 打开系统设置
+
+「播放与网络」中的代理按钮和播放设备的声音设置入口通过 Windows Shell 打开系统设置。应用只传入内置的 `ms-settings:network-proxy` 或 `ms-settings:sound`，不传入插件参数。随包 Java 运行时的 `Desktop.browse` 会直接启动默认浏览器，因此只用于网页。
+
+如果系统拒绝打开，按 Win + I，再选择「网络和 Internet → 代理」或「系统 → 声音」。打开设置本身不会修改代理或音频设备。
+
 ## 计费网络
 
 `meteredNetwork()` 使用 Windows 网络列表管理器的 `INetworkCostManager.GetCost`，不指定目的地址，查询系统当前的 Internet 连接。无需对外发送探测请求。调用方应在 IO 工作线程运行。每次调用均在同一线程初始化 COM、取得接口、读取并释放接口，最后平衡初始化计数。常量和接口顺序见 Windows SDK 的 `netlistmgr.h`。

@@ -72,6 +72,15 @@ class HomeAndPlaylistTest {
         assertEquals(listOf("b", "e"), explore.page.entries.map { it.id })
     }
 
+    @Test fun directPlaylistPlaybackPreservesRepeatedSlotsInTheReturnedOrder() = runBlocking {
+        val pages = EntryPages(list("a"))
+        val first = Song("p","37","第三十七首",accountId = "me")
+        val songs = listOf(first, first.copy(id = "9"), first)
+        assertEquals(songs, pages.next { Results(songs = songs) })
+        assertEquals(3, pages.offset)
+        assertFalse(pages.more)
+    }
+
     @Test fun playbackConsumesRawOffsetsAndStopsOnRepeatedOrForeignPages() = runBlocking {
         val pages = EntryPages(list("a"))
         fun song(id: String) = Song("p",id,"曲目",accountId = "me")

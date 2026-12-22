@@ -8,6 +8,7 @@ import coda.core.Entry
 import coda.core.Source
 import coda.core.Song
 import coda.online.RecordingGroup
+import coda.online.playlistReader
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
@@ -118,8 +119,7 @@ internal fun Entry.catalogAccess(source: Source?): CatalogAccess {
     val tracks = when (category) {
         Category.ARTIST -> "getArtistDetail" in members || "getArtistTracks" in members
         Category.ALBUM -> "getAlbumDetail" in members
-        Category.PLAYLIST -> "getPlaylistDetail" in members || "getToplistPreview" in members ||
-            ("getLikedSongs" in members && runCatching { JSONObject(raw).optBoolean("isLiked") }.getOrDefault(false))
+        Category.PLAYLIST -> playlistReader(members) != null
         Category.SCENE -> "getSceneFeed" in members
         else -> false
     }

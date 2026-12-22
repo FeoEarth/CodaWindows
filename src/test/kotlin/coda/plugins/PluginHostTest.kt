@@ -199,6 +199,60 @@ class PluginHostTest {
         }
     }
 
+    @Test fun likedPlaylistUsesItsOwnOrderAndMetadataInsteadOfTheAccountIndex() = runBlocking {
+        PluginHost(folder, cipher).use { host ->
+            val staged = host.stage(mapOf(
+                "plugin.json" to """{"id":"music","name":"测试曲库","coda":1,"main":"main.js","version":"1.0.0",
+                    "permissions":[],"hosts":[],
+                    "sources":[{"id":"music","name":"测试曲库","requires":["library@1","catalog@1","auth@1"]}]}""",
+                "main.js" to """
+                    module.exports.activate = c => {
+                      const list = {id:'42',title:'喜欢',isLiked:true,ownerId:'me',trackCount:856,data:{key:'original'}};
+                      const song = id => ({id:String(id),title:'歌曲'+id});
+                      c.sources.register({id:'music',capabilities:{
+                        'auth@1':{restoreSession:async()=>{}},
+                        'library@1':{
+                          getUserPlaylists:async()=>[list],
+                          getLikedSongs:async()=>Array.from({length:856},(_,i)=>song(i+1))
+                        },
+                        'catalog@1':{getPlaylistDetail:async (p,limit,offset)=>{
+                          if (p.id==='stale') return {songs:[song(7),song(3)]};
+                          if (p.id==='paged') return {songs:[song(offset ? 3 : 7)],hasMore:!offset};
+                          if (p.id!=='42' || p.data.key!=='original') throw Error('wrong playlist');
+                          return {playlist:{id:p.id,title:'歌单详情',trackCount:852},
+                            songs:[song(37),song(9),song(37),...Array.from({length:849},(_,i)=>song(1000-i))]};
+                        }}
+                      }});
+                    }
+                """.trimIndent(),
+            ))
+            host.install(staged, PluginGrants())
+            host.saveLogin("music","me","测试",null,"""{"userid":"me"}""")
+            LxRegistry(File(folder,"lx")).use { lx ->
+                val gateway = Gateway(host,lx)
+                gateway.refresh()
+                val catalog = MusicCatalog(gateway)
+                val list = catalog.browse("music","getUserPlaylists").entries.single()
+                val page = catalog.detail(list)
+                assertEquals(852, page.songs.size)
+                assertEquals(listOf("37","9","37") + (1000 downTo 152).map(Int::toString), page.songs.map { it.id })
+                assertFalse(page.more)
+                assertEquals("歌单详情", page.title)
+                assertEquals(852, JSONObject(assertNotNull(page.detail).raw).getInt("trackCount"))
+                assertTrue(page.songs.all { it.accountId == "me" && it.installation == list.installation })
+                val likes = catalog.browse("music","getLikedSongs")
+                assertEquals(856, likes.songs.size)
+                assertEquals("1", likes.songs.first().id)
+                fun other(id: String) = list.copy(id = id,raw = JSONObject(list.raw).put("id",id).toString())
+                assertFalse(catalog.detail(other("stale")).more)
+                assertTrue(catalog.detail(other("paged")).more)
+                val next = catalog.detail(other("paged"),1)
+                assertFalse(next.more)
+                assertEquals("3", next.songs.single().id)
+            }
+        }
+    }
+
     @Test fun cloudOperationsUseOnlyTheConfirmedAccountAndReleaseTheLocalFile() = runBlocking<Unit> {
         PluginHost(folder, cipher).use { host ->
             val staged = host.stage(mapOf(

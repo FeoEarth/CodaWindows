@@ -5,6 +5,7 @@ import coda.library.LoginTransfer
 import coda.online.Gateway
 import coda.online.LxRegistry
 import coda.online.MusicCatalog
+import coda.online.playlistReader
 import coda.online.exploreShelves
 import coda.online.recommendedPreview
 import coda.online.entry
@@ -183,12 +184,20 @@ object CatalogProbe {
         val user = document.accounts.single()
         val params = JSONArray().put(document.credentials(user))
         val track = """{"id":17,"name":"海岸","dt":123000,"ar":[{"name":"歌手"}],"al":{"name":"专辑"}}"""
+        val other = """{"id":23,"name":"夜航","dt":153000,"ar":[{"name":"歌手"}]}"""
+        val playlist = """{"id":9,"specialType":5,"name":"喜欢","creator":{"userId":42},"trackCount":2}"""
         val transport = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             check(request.url.isHttps && request.url.host == "interface.music.163.com")
             val json = when (request.url.encodedPath) {
                 "/eapi/login/token/refresh" -> """{"code":200}"""
                 "/eapi/nuser/account/get" -> """{"code":200,"profile":{"userId":42,"nickname":"测试听众"}}"""
+                "/eapi/user/playlist" -> """{"code":200,"playlist":[$playlist]}"""
+                "/eapi/song/like/get" -> """{"code":200,"ids":[17,23]}"""
+                "/eapi/v3/song/detail" -> """{"code":200,"songs":[$track,$other]}"""
+                "/eapi/v6/playlist/detail" -> JSONObject().put("code",200).put("playlist",JSONObject(playlist)
+                    .put("trackIds",JSONArray("""[{"id":23},{"id":17}]"""))
+                    .put("tracks",JSONArray("[$track,$other]"))).toString()
                 "/eapi/play-record/song/list" ->
                     """{"code":200,"data":{"list":[{"data":$track,"playTime":1720000000000}]}}"""
                 "/eapi/v1/cloud/get" ->
@@ -204,6 +213,16 @@ object CatalogProbe {
             auth("restoreSession")
             check(auth("validate") == "valid")
             check((auth("getProfile") as JSONObject).getString("userId") == user.id)
+            val lists = calls.invoke(user.sourceId,"library@1","getUserPlaylists",JSONArray()) as JSONArray
+            val liked = lists.getJSONObject(0)
+            check(liked.getBoolean("isLiked"))
+            val entry = liked.entry(user.sourceId,user.id,Category.PLAYLIST,record.installation)
+            val method = checkNotNull(entry.playlistReader(setOf("getPlaylistDetail","getLikedSongs")))
+            val detail = calls.invoke(user.sourceId,"catalog@1",method,JSONArray().put(liked)) as JSONObject
+            val likes = calls.invoke(user.sourceId,"library@1","getLikedSongs",JSONArray()) as JSONArray
+            check(detail.getJSONArray("songs").rows().map { it.getString("id") } == listOf("23","17"))
+            check(likes.rows().map { it.getString("id") } == listOf("17","23"))
+            println("NetEase playlist order and separate account likes passed with simulated responses")
             val recent = calls.invoke(user.sourceId, "library@1", "getRecentSongs", JSONArray().put(100)) as JSONArray
             val song = recent.getJSONObject(0).song(user.sourceId, user.id, record.installation)
             check(song.id == "17" && song.title == "海岸" && song.artist == "歌手" && song.accountId == "42")

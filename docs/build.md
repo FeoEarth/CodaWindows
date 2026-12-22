@@ -52,7 +52,7 @@ scripts/release.sh
 在全新 Windows x64 测试用户的交互桌面中运行。脚本会实际安装、覆盖安装并卸载，保留诊断数据。可传 `-PreviousInstaller` 指定旧版安装包；缺省执行同版本重装。
 
 ```powershell
-.\scripts\windows-smoke.ps1 -Installer .\dist\Coda-0.1.2-windows-x64-installer.exe -Portable .\dist\Coda-0.1.2-windows-x64.zip
+.\scripts\windows-smoke.ps1 -Installer .\dist\Coda-0.1.3-windows-x64-installer.exe -Portable .\dist\Coda-0.1.3-windows-x64.zip
 ```
 
 该脚本检查文件摘要、中文空格目录启动、WAV 转 FLAC 并对比双声道浮点 PCM、第二实例退出、升级与回退、旧文件清理和用户数据保留。另需手动确认“打开方式”打开中文歌曲、播放与切换设备、SMTC、托盘、登录自启、WebView2 交互、真实插件服务和异常恢复。Linux 构建和安装包解包检查均不能证明 Windows 实机通过。
@@ -79,8 +79,8 @@ if ($LASTEXITCODE) { throw 'Shared mode failed' }
 在独立 Windows x64 测试桌面安装 Python 3 和 JDK 21，设置 JAVA_HOME。使用本地可信的便携包。加入 `--dual` 可同时验证普通插件和 LX 的 HTTP 地址审核及重新激活。
 
 ```powershell
-python -X utf8 scripts/windows-playback.py dist/Coda-0.1.2-windows-x64.zip --dual --maximum-mb 150
-python -X utf8 scripts/windows-playback.py dist/Coda-0.1.2-windows-x64.zip --dual --sustained --maximum-mb 150
+python -X utf8 scripts/windows-playback.py dist/Coda-0.1.3-windows-x64.zip --dual --maximum-mb 150
+python -X utf8 scripts/windows-playback.py dist/Coda-0.1.3-windows-x64.zip --dual --sustained --maximum-mb 150
 ```
 
 使用当前提交构建的包。第一条测试连续手动切歌和恢复窗口。第二条只测托盘，把四首各 90 秒的歌加入队列，在隐藏 10 秒后观察约四分钟。每 10 秒确认一次播放进度，每 30 秒唤起一次插件和 LX。要求至少两次自然切歌、八次脚本唤醒，并检查观察期间模拟输出缓冲没有耗尽。两条命令都检查每个后台区间的进程组工作集峰值，单位为十进制 MB。

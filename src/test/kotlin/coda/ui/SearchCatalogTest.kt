@@ -82,6 +82,17 @@ class SearchCatalogTest {
         assertEquals(CatalogAccess.Unavailable, second.catalogAccess(limited))
     }
 
+    @Test fun accountLikesCannotStandInForSomeoneElsesPlaylist() {
+        val mine = first.copy(category = Category.PLAYLIST, raw = """{"isLiked":true,"ownerId":"user"}""")
+        val likesOnly = provider(mine, "getLikedSongs")
+        assertEquals(CatalogAccess.Tracks, mine.catalogAccess(likesOnly))
+        assertEquals(CatalogAccess.Unavailable, mine.copy(raw = "{}").catalogAccess(likesOnly))
+        val foreign = mine.copy(raw = """{"isLiked":true,"ownerId":"other"}""")
+        assertEquals(CatalogAccess.Unavailable, foreign.catalogAccess(likesOnly))
+        assertEquals(CatalogAccess.Unavailable, mine.copy(raw = """{"isLiked":true,"isOwned":false}""").catalogAccess(likesOnly))
+        assertEquals(CatalogAccess.Tracks, foreign.catalogAccess(provider(mine, "getPlaylistDetail", "getLikedSongs")))
+    }
+
     @Test fun respectsAlbumEditionsCreditsAndTrackCounts() {
         val a = first.copy(category = Category.ALBUM, subtitle = "A", raw = """{"size":10}""")
         val b = second.copy(category = Category.ALBUM, subtitle = "a", raw = """{"trackCount":11}""")

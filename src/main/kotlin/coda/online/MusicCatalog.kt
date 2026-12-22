@@ -79,6 +79,18 @@ internal fun partitionSongRows(rows: List<JSONObject>) =
 
 internal fun validCloudId(value: Any?) = value is Number || value is String && value.isNotBlank()
 
+// A playlist has its own order and may even belong to another user. The account's
+// likes are a membership index, only a fallback for sources without playlist detail.
+internal fun Entry.playlistReader(members: Set<String>): String? {
+    if ("getPlaylistDetail" in members) return "getPlaylistDetail"
+    if ("getLikedSongs" in members) {
+        val item = runCatching { JSONObject(raw) }.getOrNull()
+        if (item?.optBoolean("isLiked") == true && item.opt("isOwned") != false && !item.optBoolean("isSubscribed") &&
+            item.text("ownerId")?.let { it == accountId } != false) return "getLikedSongs"
+    }
+    return "getToplistPreview".takeIf { it in members }
+}
+
 internal class MusicCatalog(private val gate: Gateway) : Catalog {
     private val fallbackCursors = ConcurrentHashMap<String, String>()
     private suspend fun pageCursors() = currentCoroutineContext()[CatalogCursors]?.values ?: fallbackCursors
@@ -255,11 +267,7 @@ internal class MusicCatalog(private val gate: Gateway) : Catalog {
                 Category.ALBUM -> "getAlbumDetail"
                 Category.SHELF -> "getSectionItems"
                 Category.SCENE -> "getSceneFeed"
-                Category.PLAYLIST -> when {
-                    item.optBoolean("isLiked") && "getLikedSongs" in members -> "getLikedSongs"
-                    "getPlaylistDetail" !in members -> "getToplistPreview"
-                    else -> "getPlaylistDetail"
-                }
+                Category.PLAYLIST -> entry.playlistReader(members) ?: error("该来源未提供此歌单详情")
                 else -> error("不支持此详情页")
             }
         }
@@ -287,7 +295,7 @@ internal class MusicCatalog(private val gate: Gateway) : Catalog {
                 }
                 return result
             }
-            "getLikedSongs" -> return browse(source, action, offset)
+            "getLikedSongs" -> if (offset == 0) read() else read(size, offset)
             "getArtistDetail", "getAlbumDetail", "getPlaylistDetail" -> if (offset == 0) read(item) else read(item, size, offset)
             "getSimilarArtists", "getToplistPreview" -> read(item)
             else -> error("不支持此详情请求")
@@ -301,8 +309,12 @@ internal class MusicCatalog(private val gate: Gateway) : Catalog {
         val info = result as? JSONObject
         val meta = info?.optJSONObject(entry.category.name.lowercase()) ?: item
         val songs = info?.opt("songs")
-        val body = if (songs is JSONArray) JSONObject().put("items", songs).put("hasMore",info.opt("hasMore"))
-            .put("total",meta.opt("trackCount")) else songs ?: result
+        val body = if (songs is JSONArray) {
+            // Format 1 returns a complete playlist. A stale trackCount or an unavailable
+            // recording is not a cursor. Only page again when the plugin advertises it.
+            val total = if (action == "getPlaylistDetail") info.opt("total") else meta.opt("trackCount")
+            JSONObject().put("items", songs).put("hasMore",info.opt("hasMore")).put("total",total)
+        } else songs ?: result
         val aliases = if (action == "getArtistDetail" && "getArtistAliases" in members) {
             try { gate.call(source,"getArtistAliases",item,account = account,expected = record).array().texts().joinToString(" / ") }
             catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { "" }

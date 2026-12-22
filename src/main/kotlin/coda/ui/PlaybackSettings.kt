@@ -10,7 +10,14 @@ import androidx.compose.ui.unit.*
 import androidx.compose.material3.Text
 import coda.core.*
 import coda.system.MusicProxy
+import coda.system.WindowsSettings
 import coda.playback.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+internal fun Session.openWindowsSettings(page: WindowsSettings) = work {
+    withContext(Dispatchers.IO) { page.open() }
+}
 
 @Composable
 internal fun Session.PlaybackSettings() = SettingsPage {
@@ -31,12 +38,8 @@ internal fun Session.PlaybackSettings() = SettingsPage {
     settingGroup("网络") {
         Pref(MusicProxy.PREFERENCE, "音乐请求跟随系统代理", true)
         PreferenceNote("一般保持开启即可。没设置代理时直接联网。使用 Windows 手动 HTTP 代理时，符合条件的 HTTPS 音乐请求会跟随代理和例外列表。代理连不上时不会自动改为直连。")
-        if (com.sun.jna.Platform.isWindows()) Pill("打开 Windows 代理设置", Mirror.OpenInNew) {
-            work {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    java.awt.Desktop.getDesktop().browse(java.net.URI("ms-settings:network-proxy"))
-                }
-            }
+        if (windows) Pill("打开 Windows 代理设置", Mirror.OpenInNew) {
+            openWindowsSettings(WindowsSettings.Proxy)
         }
     }
     settingGroup("封面") {

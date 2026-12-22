@@ -511,7 +511,7 @@ private fun Session.SceneShelf(entries: List<Entry>, state: LazyListState) {
     }
 }
 
-/** Offset counts provider rows, including overlap. Only unique songs enter the playback queue. */
+/** Offset counts provider rows, including overlap. A complete playlist preserves every slot. */
 internal class EntryPages(private val entry: Entry) {
     var offset = 0
         private set
@@ -525,7 +525,8 @@ internal class EntryPages(private val entry: Entry) {
         val page = read(offset)
         currentCoroutineContext().ensureActive()
         check(page.songs.all { it.sourceId == entry.sourceId && it.accountId == entry.accountId }) { "来源或账户已变化" }
-        val fresh = page.songs.filter { seen.add(it.key) }
+        val fresh = if (entry.category == Category.PLAYLIST && offset == 0 && !page.more) page.songs
+            else page.songs.filter { seen.add(it.key) }
         check(fresh.isNotEmpty() || !page.more && page.songs.isEmpty()) { "来源重复返回同一页或未提供后续歌曲" }
         offset += page.songs.size
         more = page.more

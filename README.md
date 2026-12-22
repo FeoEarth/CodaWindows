@@ -10,12 +10,17 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.2/Coda-0.1.2-windows-x64-installer.exe">下载 0.1.2 安装版</a></strong>
-  · <a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.2/Coda-0.1.2-windows-x64.zip">免安装 ZIP</a>
+  <strong><a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.3/Coda-0.1.3-windows-x64-installer.exe">下载 0.1.3 安装版</a></strong>
+  · <a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.3/Coda-0.1.3-windows-x64.zip">免安装 ZIP</a>
   · <a href="https://github.com/FeoEarth/CodaWindows/releases/latest">最新版本</a>
   · <a href="PRIVACY.md">隐私说明</a>
   · <a href="https://github.com/FeoEarth/CodaWindows/issues">反馈问题</a>
 </p>
+
+## 0.1.3 更新
+
+- **恢复「喜欢的音乐」歌单顺序**　打开平台歌单或从封面直接播放时，按[歌单详情](docs/plugins.md#在线歌单的曲目顺序)排列曲目，保留完整歌单中的重复位置。星标仍按账号的喜欢记录显示。若平台给出的总数偏大，页面会显示实际载入的曲目数。
+- **修复系统设置跳转**　在「设置 → 播放与网络」点「打开 Windows 代理设置」，直接进入系统代理页。播放设备里的声音设置使用相同方式打开。若系统拦截跳转，应用会提示[手动打开路径](docs/system.md#打开系统设置)。
 
 ## 0.1.2 更新
 
@@ -33,10 +38,10 @@
 | 安装版 | 运行安装程序，选择安装位置和快捷方式 | 从托盘退出后运行新安装包，或在应用内更新 |
 | 免安装版 | 将 ZIP 完整解压到新文件夹，打开 `Coda.exe` | 退出后解压到另一个空文件夹，确认可用后再清理旧目录 |
 
-两版共用当前 Windows 用户的音乐库和设置。升级前建议备份重要数据。**当前安装包未使用 Authenticode 签名**，Windows 可能显示“未知发布者”。请从本仓库下载，用 PowerShell 对照 [SHA256SUMS](https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.2/SHA256SUMS) 核对对应文件的 SHA-256。
+两版共用当前 Windows 用户的音乐库和设置。升级前建议备份重要数据。**当前安装包未使用 Authenticode 签名**，Windows 可能显示“未知发布者”。请从本仓库下载，用 PowerShell 对照 [SHA256SUMS](https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.3/SHA256SUMS) 核对对应文件的 SHA-256。
 
 ```powershell
-Get-FileHash .\Coda-0.1.2-windows-x64-installer.exe -Algorithm SHA256
+Get-FileHash .\Coda-0.1.3-windows-x64-installer.exe -Algorithm SHA256
 ```
 
 ## 快速上手

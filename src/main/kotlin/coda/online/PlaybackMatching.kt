@@ -72,7 +72,7 @@ internal data class MatchCatalog(override val id: String, val identity: Triple<S
         check(gate.snapshot(id) == identity) { "匹配来源已变更" }
         if (identity.third.isNotEmpty() && gate.state.value.accounts.any {
             it.sourceId == id && it.id == identity.third && it.expired
-        }) throw PluginFailure("auth-required","账号已过期")
+        }) throw PluginFailure("auth-required","账号已过期",failedProvider = id)
     }
 }
 
@@ -226,6 +226,7 @@ internal class PlaybackMatching(private val gate: Gateway, private val sourceOrd
     ): T {
         var failure: Exception? = null
         fun remember(error: Exception) {
+            if (error is PluginFailure && error.tierUnavailable() && failure.routedAccessBlock()) return
             if (failure?.diagnosticReason() != "timeout") failure = error
         }
         suspend fun request(track: Song, choice: Selection, target: MatchSource?): T? {
@@ -284,7 +285,7 @@ internal class PlaybackMatching(private val gate: Gateway, private val sourceOrd
                 currentCoroutineContext().ensureActive()
                 if (!error.transientLookupFailure() && (error !is PluginFailure || error.code == "cancelled")) throw error
                 target.checkCurrent(gate)
-                remember(error)
+                remember(if (error is PluginFailure) error.atProvider(id) else error)
                 continue
             } ?: continue
             if (!hit.hasLxId()) continue

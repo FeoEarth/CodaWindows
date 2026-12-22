@@ -46,9 +46,8 @@ internal fun Session.DesktopMenus() {
         Box(Modifier.fillMaxSize().pointerInput(menu) {
             detectTapGestures { menu.close() }
         }.onPointerEvent(PointerEventType.Scroll) { event -> event.changes.forEach { it.consume() } })
-        Surface(Modifier.align(Alignment.TopEnd).padding(top = chrome.top, end = end, bottom = 8.dp)
-            .width(panelWidth).presentLayer(above = false).floatingPanel(20.dp, 12.dp),
-            color = Color.Transparent, contentColor = colors.onSurface, shape = RoundedCornerShape(20.dp)) {
+        FloatingPanel(Modifier.align(Alignment.TopEnd).padding(top = chrome.top, end = end, bottom = 8.dp)
+            .width(panelWidth).presentLayer(above = false), 20.dp, 12.dp) {
             Column {
                 Row(Modifier.fillMaxWidth().padding(5.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     MenuGroup.entries.forEach { heading ->

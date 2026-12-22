@@ -113,6 +113,7 @@ data class Playback(
     val sleepUntilMs: Long? = null, val error: String? = null,
     val radioSource: String? = null, val sleepAtEnd: Boolean = false, val resolvedProvider: String = "", val resolvedQuality: String = "",
     val decodedDurationMs: Long = 0, val switching: Boolean = false, val resolvedPin: String = "", val preview: Boolean = false,
+    val accessHelp: AccessHelp? = null,
 ) {
     val current get() = queue.getOrNull(queue.slotOf(currentId))
     val song get() = current?.song
@@ -126,7 +127,8 @@ internal fun samePlaybackLayout(old: Playback, next: Playback) =
         old.repeat == next.repeat && old.shuffle == next.shuffle && old.autoMix == next.autoMix &&
         old.selection == next.selection && old.format == next.format && old.mixPercent == next.mixPercent &&
         old.mixTarget == next.mixTarget && old.mixStatus == next.mixStatus && old.normalized == next.normalized &&
-        old.sleepUntilMs == next.sleepUntilMs && old.error == next.error && old.radioSource == next.radioSource &&
+        old.sleepUntilMs == next.sleepUntilMs && old.error == next.error && old.accessHelp == next.accessHelp &&
+        old.radioSource == next.radioSource &&
         old.sleepAtEnd == next.sleepAtEnd && old.resolvedProvider == next.resolvedProvider &&
         old.resolvedQuality == next.resolvedQuality && old.decodedDurationMs == next.decodedDurationMs &&
         old.switching == next.switching && old.resolvedPin == next.resolvedPin && old.preview == next.preview &&

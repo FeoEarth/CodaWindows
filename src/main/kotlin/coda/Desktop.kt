@@ -34,6 +34,8 @@ internal interface Desktop : ArtworkSource {
     fun transferAppend(source: String): Boolean
 
     suspend fun storage(): StorageSnapshot
+    suspend fun storageLocation(areas: Set<StorageArea>, parent: String?)
+    suspend fun undoStorageLocation(area: StorageArea)
     val playbackCacheMiB: StateFlow<Int>
 
     suspend fun clearCache(kind: StorageArea)

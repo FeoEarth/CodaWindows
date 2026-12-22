@@ -2,7 +2,6 @@
 // Adapted from Wow-CaiCai/Coda v0.1.7 OnboardingView and DisclaimerView.
 package coda.ui
 
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -81,8 +80,8 @@ private fun StepIndicator(current: Int) {
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (step in 1..2) {
             val selected = current == step
-            val width by animateDpAsState(if (selected) 18.dp else 6.dp)
-            Spacer(Modifier.size(width, 6.dp).background(
+            val width by detailProgress(if (selected) 18f else 6f)
+            Spacer(Modifier.size(width.dp, 6.dp).background(
                 if (selected) colors.primary else colors.onSurfaceVariant.copy(alpha = .28f), CircleShape))
         }
     }

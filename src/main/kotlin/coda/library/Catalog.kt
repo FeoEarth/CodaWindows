@@ -11,7 +11,7 @@ import java.nio.file.*
 internal data class Entry(val song: Song, val digest: String, val size: Long, val modified: Long, val missing: Boolean,
     val hidden: Boolean = false, val edited: Boolean = false, val custom: Boolean = false)
 internal data class Task(val job: Download, val selection: Selection, val directory: String, val digest: String = "", val exportable: Boolean = false,
-                         val waitingForCost: Boolean = false)
+                         val waitingForCost: Boolean = false, val storageId: String? = null)
 // Download jobs and the visible state are both updated under the library's
 // writer lock. Preserve scan previews and projected fields such as masked paths.
 internal fun CollectionState.withProgress(id: String, bytes: Long, total: Long): CollectionState {
@@ -148,7 +148,9 @@ private fun Task.row() = with(job) {
     JSONObject().put("song", song.toDiskForJson()).put("id", id).put("status", status.name)
         .put("waitForUnmetered", waitForUnmetered).put("servedQuality", quality)
         .put("bytes", bytes).put("total", total).put("file", file).put("error", error)
+        .put("accessIssue", accessIssue?.name)
         .put("directory", directory).put("quality", selection.quality)
+        .put("storageId", storageId)
         .put("provider", selection.provider).put("digest", digest).put("exportable", exportable)
 }
 
@@ -249,21 +251,45 @@ internal fun loadLibraryFiles(catalog: Path, journal: ListeningJournal, transfer
     return listened.withTransfers(samples)
 }
 
+// Missing files on a verified disk can be retried. A disconnected disk keeps
+// its completed jobs, even if a different volume now occupies the same path.
+internal fun Catalog.checkOfflineFiles(storage: StoragePaths?): Catalog {
+    if (storage == null || tasks.none { it.storageId != null }) return this
+    val verified = mutableMapOf<String,Result<Path>>()
+    var changed = false
+    val checked = tasks.map { task ->
+        val id = task.storageId ?: return@map task
+        if (task.exportable || task.job.status != DownloadStatus.COMPLETE) return@map task
+        val dir = verified.getOrPut(id) { runCatching { storage.offline(id) } }.getOrNull() ?: return@map task
+        val file = dir.resolve("${task.job.id}.media")
+        if (task.job.file?.storedPathOrNull() != file || !Files.notExists(file,LinkOption.NOFOLLOW_LINKS)) return@map task
+        changed = true
+        task.copy(job = task.job.copy(status = DownloadStatus.FAILED, file = null, error = "下载文件已移走"))
+    }
+    return if (changed) copy(tasks = checked) else this
+}
+
 private fun DiskSongReader.task(it: JSONObject): Task {
     val job = Download(it.getString("id"), read(it.getJSONObject("song")), DownloadStatus.valueOf(it.getString("status")),
         it.optLong("bytes"), it.optLong("total"), it.opt("file") as? String, it.opt("error") as? String,
-        it.optBoolean("waitForUnmetered"),it.optString("servedQuality"))
+        it.optBoolean("waitForUnmetered"),it.optString("servedQuality"),
+        if (it.getString("status") == "FAILED") AccessIssue.entries.firstOrNull { issue -> issue.name == it.optString("accessIssue") }
+        else null)
     require(HandoffCodec.uuid(job.id))
+    val storageId = it.opt("storageId") as? String
     val completedFile = if (job.status == DownloadStatus.COMPLETE) job.file?.storedPathOrNull() else null
     val next = when {
         job.status == DownloadStatus.RUNNING || job.status == DownloadStatus.WAITING -> job.copy(status = DownloadStatus.QUEUED)
         job.status == DownloadStatus.COMPLETE && completedFile == null ->
             job.copy(status = DownloadStatus.FAILED, file = null, error = "下载文件路径无效")
-        completedFile != null && !Files.isRegularFile(completedFile) ->
+        // A removable private store can be disconnected at startup. Validate
+        // its marker and exact file again at access time rather than losing the job.
+        completedFile != null && (storageId == null || it.optBoolean("exportable")) && !Files.isRegularFile(completedFile) ->
             job.copy(status = DownloadStatus.FAILED, error = "下载文件已移走")
         else -> job
     }
-    return Task(next, Selection(it.optString("quality"), it.optString("provider")), it.getString("directory"), it.optString("digest"), it.optBoolean("exportable"))
+    return Task(next, Selection(it.optString("quality"), it.optString("provider")), it.getString("directory"),
+        it.optString("digest"), it.optBoolean("exportable"),storageId = storageId)
 }
 
 private fun DiskSongReader.entry(it: JSONObject) =
@@ -322,6 +348,6 @@ private class CatalogReader(private val tokens: JSONTokener) {
 
 internal fun readCatalog(path: Path): Catalog {
     if (Files.notExists(path)) return Catalog(CollectionState(
-        downloadDir = Path.of(System.getProperty("user.home"), "Music", "Coda").toString()))
+        downloadDir = defaultDownloadFolder().toString()))
     return path.readLibraryDocument { CatalogReader(it).read() }
 }

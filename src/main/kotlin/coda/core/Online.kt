@@ -12,6 +12,7 @@ data class Source(
     // Key cached browse/search pages by the owning signer's revision, never its token.
     val serviceRevision: Long? = null,
     val shelves: List<ExploreShelf> = emptyList(),
+    val signingIssue: AccessIssue? = null,
 ) {
     val canBrowseShelves get() = "getSectionItems" in members && ("getShelves" in members || shelves.isNotEmpty())
 }
@@ -96,7 +97,8 @@ interface Extensions {
     suspend fun update(id: String): Boolean
     suspend fun rollback(id: String)
     suspend fun revoke(id: String)
-    suspend fun permissions(id: String)
+    suspend fun permissions(id: String, guide: AccessIssue? = null)
+    suspend fun permissionsBatch(ids: List<String>): Int
     suspend fun service(id: String, key: String, endpoint: String, token: String)
 }
 interface SignIn {

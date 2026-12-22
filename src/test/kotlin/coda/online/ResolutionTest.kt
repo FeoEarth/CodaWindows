@@ -160,6 +160,28 @@ class ResolutionTest {
         assertEquals(ids,calls)
     }
 
+    @Test fun emptyPrimaryCannotHideAnIdentifiedFallbackPermissionFailure() = runBlocking {
+        val ids = listOf("original","lx:source")
+        val miss = coda.plugins.PluginFailure("no-stream","nothing")
+        val denied = coda.plugins.PluginFailure("signer-account","ignored").atProvider("qishui")
+        val result = orderedAudio(ids,setOf(ids.last()),20,0) { id ->
+            throw if (id == ids.first()) miss else denied
+        }
+        assertSame(denied,result.failure(ids.first()))
+        assertSame(denied,result.failure(ids.first(),miss))
+        val network = java.net.UnknownHostException()
+        assertSame(network,result.failure(ids.first(),network))
+        assertTrue(result.copy(deadlineReached = true).failure(ids.first()) is java.net.SocketTimeoutException)
+        for (other in listOf(
+            coda.plugins.PluginFailure("permission-denied","unattributed"),
+            coda.plugins.PluginFailure("membership-required","ignored").atProvider("catalog"),
+            coda.plugins.PluginFailure("script","permission-denied").atProvider("catalog"),
+        )) {
+            val ordinary = result.copy(causes = mapOf(ids.first() to miss,ids.last() to other))
+            assertSame(miss,ordinary.failure(ids.first()))
+        }
+    }
+
     @Test fun staggeredLxCapsFourteenScriptsAtTwoAndCancelsTheLoser() = runBlocking {
         val ids = List(14) { "lx:$it" }
         val scripts = ids.toSet()

@@ -25,7 +25,6 @@ import coda.Desktop
 import coda.plugins.pluginFile
 import coda.core.*
 import coda.system.watchTitleBar
-import dev.chrisbanes.haze.*
 import java.awt.Window
 import androidx.compose.ui.awt.ComposeWindow
 import kotlinx.coroutines.delay
@@ -60,7 +59,16 @@ internal fun CodaApp(app: Desktop, window: Window) {
         session.prefs.addPreferenceChangeListener(listener)
         onDispose { session.prefs.removePreferenceChangeListener(listener) }
     }
-    CompositionLocalProvider(LocalAccelerated provides session.graphics.accelerated, LocalSession provides session) {
+    val glass = session.windowGlass()
+    val modal = ModalGate.needsBackdrop || session.commands.menu.open
+    val panel = rememberGlassScene(when {
+        !modal -> GlassTier.Off
+        // Large sheets are the most expensive surfaces at high DPI.
+        glass == GlassTier.Reduced -> GlassTier.Frosted
+        else -> glass
+    })
+    CompositionLocalProvider(LocalAccelerated provides session.graphics.accelerated, LocalSession provides session,
+        LocalGlassTier provides glass, LocalPanelGlass provides panel) {
         SessionWindow(session, app, window)
     }
 }
@@ -78,7 +86,7 @@ private data class BackdropPage(
 @Composable
 private fun Session.TrimOldBackdrops() {
     val renderer = graphics.renderer ?: return
-    if (!showGlass || renderer.accelerated()) return
+    if (LocalGlassTier.current != GlassTier.Frosted || renderer.accelerated()) return
     LaunchedEffect(this) {
         var discarded = 0
         snapshotFlow {
@@ -121,7 +129,7 @@ private fun SessionWindow(s: Session, app: Desktop, window: Window) {
                 s.Onboarding()
                 s.CodaMessages(Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
             }
-            PluginReviewHost()
+            PluginReviewHost(s.importDefaults)
             return@CodaTheme
         }
         if (!s.highContrast) DisposableEffect(s, window) {
@@ -152,8 +160,7 @@ private fun SessionWindow(s: Session, app: Desktop, window: Window) {
             }
             // The outer layer includes the player and its chrome. Dialogs and popups
             // render in separate Compose layers and must not sample themselves.
-            val backdrop = if (s.blur && (ModalGate.needsBackdrop || s.commands.menu.open))
-                Modifier.hazeSource(s.modalBackdrop) else Modifier
+            val backdrop = Modifier.glassSource(LocalPanelGlass.current, colors.background)
             Box(Modifier.fillMaxSize().focusInput().dragAndDropTarget({ it.dragData() is DragData.FilesList }, drop)
                 .focusRequester(keyboard).focusable()) {
                 Box(Modifier.fillMaxSize().then(backdrop)) {
@@ -178,13 +185,19 @@ private fun SessionWindow(s: Session, app: Desktop, window: Window) {
                 }
                 s.downloadPrompt?.let { key(it) { s.DownloadConfirmation(it) } }
                 s.LocalEditor()
+                s.AccessGuidance()
                 s.prompt?.let { key(it) { s.Confirm(it) } }
             }
         }
-        if (s.overlay) s.LyricsWindow()
-        if (s.mini) s.MiniPlayer()
+        // Independent windows have their own coordinate spaces and lifecycle.
+        if (s.overlay || s.mini) CompositionLocalProvider(
+            LocalGlassTier provides GlassTier.Off, LocalPanelGlass provides NoGlass,
+        ) {
+            if (s.overlay) s.LyricsWindow()
+            if (s.mini) s.MiniPlayer()
+        }
         UpdateChecks(app.updates)
-        PluginReviewHost()
+        PluginReviewHost(s.importDefaults)
     }
 }
 
@@ -210,29 +223,31 @@ private fun SidePanelFocus(session: Session, content: @Composable () -> Unit) {
 private fun Session.BrowserAndPlayer() {
     // Preserve the route subtree across player visits. In particular, closing the
     // player must not reissue requests, lose text selection or restart a pending edit.
+    val motion = detailMotion
     val transition = updateTransition(full, label = "播放器")
     val progress = transition.animateFloat(transitionSpec = {
-        if (targetState) spring(.9f, 220f) else spring(.92f, 280f)
+        if (!motion) snap() else if (targetState) spring(.9f, 220f) else spring(.92f, 280f)
     }, label = "展开") { if (it) 1f else 0f }
     // A reversed transition continues from its current value and velocity.
     // The clip is critically damped independently of the surface transform.
     val mask = transition.animateFloat(transitionSpec = {
-        spring(1f, if (targetState) 220f else 280f)
+        if (!motion) snap() else spring(1f, if (targetState) 220f else 280f)
     }, label = "播放器裁切") { if (it) 1f else 0f }
     val opacity = transition.animateFloat(transitionSpec = {
-        if (targetState) tween(160) else tween(180, delayMillis = 150)
+        if (!motion) snap() else if (targetState) tween(160) else tween(180, delayMillis = 150)
     }, label = "淡入") { if (it) 1f else 0f }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val chrome = windowChrome(maxWidth, maxHeight)
         SideEffect { compactWindow = chrome.compact }
         val hidden = if (full) Modifier.clearAndSetSemantics { }
             .focusProperties { onEnter = { cancelFocusChange() } }.focusGroup() else Modifier
+        val dragging by remember { derivedStateOf { playerDrag != 0f } }
         Box(Modifier.fillMaxSize().then(hidden).drawWithContent {
-            if (mask.value < 1f || progress.value < 1f || opacity.value < 1f || playerDrag != 0f) drawContent()
+            if (mask.value < 1f || progress.value < 1f || opacity.value < 1f || dragging) drawContent()
         }) {
-            val dragging by remember { derivedStateOf { playerDrag != 0f } }
             val covered = transition.currentState && transition.targetState && !transition.isRunning && !dragging
-            CompositionLocalProvider(LocalChromeGlass provides (!covered && showGlass && !pageScrolling)) {
+            val scene = rememberGlassScene(LocalGlassTier.current.chrome(covered, pageScrolling))
+            CompositionLocalProvider(LocalChromeGlass provides scene) {
                 Shell(chrome)
             }
         }
@@ -286,19 +301,20 @@ private fun Session.Shell(chrome: WindowChrome) {
         CompositionLocalProvider(LocalBottomClearance provides chrome.clearance) {
             val mode = nav.root to flow
             var previous by remember { mutableStateOf(mode) }
-            val appear = remember(mode) { Animatable(if (previous == mode) 1f else 0f) }
-            LaunchedEffect(mode) {
+            val motion = detailMotion
+            val appear = remember(mode, motion) { Animatable(if (!motion || previous == mode) 1f else 0f) }
+            LaunchedEffect(mode, motion) {
                 val duration = if (previous.first == mode.first) 240 else 280
                 previous = mode
                 if (appear.value < 1f) appear.animateTo(1f, tween(duration, easing = EaseInOut))
             }
             // Fade the composed page as one image. Keep the changing opacity out of
-            // Haze's source so a tab transition does not invalidate every glass panel.
+            // the glass source so a tab transition does not invalidate every glass panel.
             Column(Modifier.fillMaxSize().drawWithContent {
                 drawContent()
                 val veil = 1f - appear.value
                 if (veil > 0f) drawRect(ground, alpha = veil)
-            }.then(if (LocalChromeGlass.current) Modifier.hazeSource(haze) else Modifier)
+            }.glassSource(LocalChromeGlass.current, ground)
                 .padding(top = chrome.top)) {
                 data.error?.let { Line(it, Modifier.padding(horizontal = 28.dp), 13, colors.error) }
                 val warning = data.scanWarning

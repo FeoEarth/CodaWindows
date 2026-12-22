@@ -11,9 +11,10 @@ import kotlinx.coroutines.sync.withLock
 import java.nio.file.*
 
 internal class DesktopLibrary(
-    private val root: Path, bin: Path, private val diagnostic: ((String, Throwable?) -> Unit)?, resolver: Resolver,
+    private val root: Path, bin: Path, private val diagnostic: ((String, Throwable?) -> Unit)?,
+    private val storage: StoragePaths? = null, resolver: Resolver,
 ) : LibraryControls {
-    constructor(root: Path, bin: Path, resolver: Resolver) : this(root, bin, null, resolver)
+    constructor(root: Path, bin: Path, resolver: Resolver) : this(root, bin, null, null, resolver)
 
     @Volatile internal var cloudScope: () -> String = { "" }
     @Volatile internal var cloudStorage: (() -> SyncStorage)? = null
@@ -38,15 +39,14 @@ internal class DesktopLibrary(
     private val path = root.resolve("catalog.json")
     private val journal = ListeningJournal(root.resolve("listening.json"))
     private val transfers = root.resolve("transfer.json")
-    private val offlineDir = root.resolve("offline")
     private val covers = root.resolve("covers")
-    private val probe = MediaProbe(bin, covers)
+    private val probe = MediaProbe(bin, covers, storage?.managed(StorageArea.Covers))
     private val clock = SyncClock(root.resolve("device.json"))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val writer = Mutex()
     private val scans = Mutex()
     private val syncLock = Mutex()
-    @Volatile private var catalog = loadLibraryFiles(path, journal, transfers)
+    @Volatile private var catalog = loadLibraryFiles(path, journal, transfers).checkOfflineFiles(storage)
     @Volatile private var transferDirty = false
     @Volatile private var lastTransferWrite = 0L
     private val mutable = MutableStateFlow(catalog.projection())
@@ -110,7 +110,8 @@ internal class DesktopLibrary(
             override fun showError(message: String) {
                 mutable.update { it.copy(error = message) }
             }
-        }
+        },
+        storage,
     )
 
     init {
@@ -381,7 +382,10 @@ internal class DesktopLibrary(
             if (job.status != COMPLETE || !job.song.sameIdentity(song) || job.song.installation != song.installation ||
                 task.selection.provider.let { it.isNotBlank() && it != song.sourceId }) return@mapNotNull null
             val path = job.file?.storedPathOrNull() ?: return@mapNotNull null
-            if (!task.exportable && path != offlineDir.resolve("${job.id}.media")) return@mapNotNull null
+            if (!task.exportable) {
+                val folder = runCatching { task.offlineDirectory(root,storage) }.getOrNull() ?: return@mapNotNull null
+                if (path != folder.resolve("${job.id}.media")) return@mapNotNull null
+            }
             if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return@mapNotNull null
             DownloadedAudio(job.id,path.toString(),job.quality.ifBlank { task.selection.quality })
         }.sortedByDescending { qualityRank(it.quality) }
@@ -441,8 +445,11 @@ internal class DesktopLibrary(
     }
 
     override suspend fun downloadDir(path: String) = edit {
-        val target = Files.createDirectories(Path.of(path).toAbsolutePath().normalize())
-        require(Files.isWritable(target))
+        val target = Path.of(path).toAbsolutePath().normalize()
+        storage?.checkDestination(target)
+        Files.createDirectories(target)
+        storage?.checkDestination(target.toRealPath())
+        checkWritableFolder(target)
         copy(downloadDir = target.toString())
     }
 

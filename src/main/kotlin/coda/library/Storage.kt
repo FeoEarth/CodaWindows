@@ -16,6 +16,8 @@ internal data class DeviceCapacity(val total: Long, val available: Long) {
 internal class StorageSnapshot(
     val volume: DeviceCapacity?, val dataBytes: Long, val partial: Boolean,
     private val sizes: LongArray, private val removable: LongArray,
+    val locations: Map<StorageArea,StorageLocation> = emptyMap(),
+    val invalidPaths: Boolean = false,
 ) {
     fun bytes(area: StorageArea) = sizes[area.ordinal]
     fun cleanable(area: StorageArea) = removable[area.ordinal]
@@ -24,8 +26,10 @@ internal class StorageSnapshot(
 // User covers, pinned lyrics and downloaded artwork share these directories
 // with generated files. Count all of them but only remove host-generated names.
 internal enum class GeneratedAsset(private val namePattern: Regex) {
+    Media(Regex("[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}(?:-clear)?\\.spool")),
     Cover(Regex("[0-9a-f]{64}\\.jpg")),
     Lyrics(Regex("auto-offset-[0-9a-f]{32}\\.json")),
+    Amll(Regex("raw-lyrics-index\\.jsonl")),
     ;
 
     fun owns(path: Path) = namePattern.matches(path.fileName.toString())
@@ -49,9 +53,11 @@ internal enum class GeneratedAsset(private val namePattern: Regex) {
     }
 }
 
-// Report the data volume and the app's data tree, not the size of imported
-// music folders or of user-controlled export locations. Never open file bodies.
-internal suspend fun storageSnapshot(root: Path, idleMedia: Long): StorageSnapshot = withContext(Dispatchers.IO) {
+private val privateDownload = Regex("(?i)(?:\\.coda-[a-f0-9-]{36}\\.(?:part|etag)|[a-f0-9-]{36}\\.media)")
+
+// Only count recognized files outside the app's data tree. Never traverse a
+// picked parent, a music collection, an export folder or an unknown subdirectory.
+internal suspend fun storageSnapshot(root: Path, idleMedia: Long, paths: StoragePaths? = null): StorageSnapshot = withContext(Dispatchers.IO) {
     val volume = runCatching {
         val store = Files.getFileStore(root)
         val total = store.totalSpace
@@ -60,6 +66,7 @@ internal suspend fun storageSnapshot(root: Path, idleMedia: Long): StorageSnapsh
     val categories = mapOf(
         root.resolve("stream") to StorageArea.Media,
         root.resolve("lyrics") to StorageArea.Lyrics,
+        root.resolve("lyrics/amll") to StorageArea.Lyrics,
         root.resolve("pictures") to StorageArea.Covers,
         root.resolve("library/covers") to StorageArea.Covers,
         root.resolve("library/offline") to StorageArea.Offline,
@@ -69,6 +76,24 @@ internal suspend fun storageSnapshot(root: Path, idleMedia: Long): StorageSnapsh
     var total = 0L
     var partial = false
     val caller = currentCoroutineContext()
+    val activeMedia = paths?.current(StorageArea.Media) ?: root.resolve("stream")
+    var activeBytes = 0L
+    fun count(file: Path, bytes: Long, area: StorageArea, external: Boolean) {
+        val generated = when (area) {
+            StorageArea.Media -> GeneratedAsset.Media.owns(file)
+            StorageArea.Lyrics -> if (file.parent.fileName.toString() == "amll") GeneratedAsset.Amll.owns(file)
+                else GeneratedAsset.Lyrics.owns(file)
+            StorageArea.Covers -> GeneratedAsset.Cover.owns(file)
+            StorageArea.Offline -> false
+        }
+        if (external) {
+            if (!generated && !(area == StorageArea.Offline && privateDownload.matches(file.fileName.toString()))) return
+            total += bytes
+        }
+        sizes[area.ordinal] += bytes
+        if (area == StorageArea.Media && file.parent == activeMedia) activeBytes += bytes
+        else if (generated) removable[area.ordinal] += bytes
+    }
     Files.walkFileTree(root,object : SimpleFileVisitor<Path>() {
         override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
             caller.ensureActive()
@@ -81,9 +106,7 @@ internal suspend fun storageSnapshot(root: Path, idleMedia: Long): StorageSnapsh
             val bytes = attrs.size()
             total += bytes
             val area = categories[file.parent] ?: return FileVisitResult.CONTINUE
-            sizes[area.ordinal] += bytes
-            if (area == StorageArea.Covers && GeneratedAsset.Cover.owns(file) ||
-                area == StorageArea.Lyrics && GeneratedAsset.Lyrics.owns(file)) removable[area.ordinal] += bytes
+            count(file,bytes,area,false)
             return FileVisitResult.CONTINUE
         }
 
@@ -97,7 +120,32 @@ internal suspend fun storageSnapshot(root: Path, idleMedia: Long): StorageSnapsh
         override fun postVisitDirectory(dir: Path, exc: IOException?) =
             if (exc == null) FileVisitResult.CONTINUE else visitFileFailed(dir,exc)
     })
-    val media = StorageArea.Media.ordinal
-    removable[media] = idleMedia.coerceIn(0,sizes[media])
-    StorageSnapshot(volume,total,partial,sizes,removable)
+    fun scan(dir: Path, area: StorageArea) {
+        Files.newDirectoryStream(dir).use { files ->
+            for (file in files) {
+                caller.ensureActive()
+                val attrs = Files.readAttributes(file,BasicFileAttributes::class.java,LinkOption.NOFOLLOW_LINKS)
+                if (attrs.isRegularFile && !attrs.isOther && !attrs.isSymbolicLink) count(file,attrs.size(),area,true)
+            }
+        }
+    }
+    for (folder in paths?.folders.orEmpty()) {
+        try {
+            caller.ensureActive()
+            val dir = folder.checked()
+            scan(dir,folder.area)
+            val subfolder = when (folder.area) {
+                StorageArea.Lyrics -> "amll"
+                StorageArea.Covers -> "local"
+                else -> null
+            }
+            if (subfolder != null && Files.exists(dir.resolve(subfolder),LinkOption.NOFOLLOW_LINKS))
+                scan(folder.child(subfolder),folder.area)
+        } catch (failure: Exception) {
+            caller.ensureActive()
+            partial = true
+        }
+    }
+    removable[StorageArea.Media.ordinal] += idleMedia.coerceIn(0,activeBytes)
+    StorageSnapshot(volume,total,partial,sizes,removable,paths?.locations().orEmpty(),paths?.invalid == true)
 }

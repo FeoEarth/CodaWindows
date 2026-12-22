@@ -6,7 +6,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.input.key.*
 import coda.Desktop
 import coda.core.*
-import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.awt.Window
@@ -199,10 +198,12 @@ internal class Session(val app: Desktop, val window: Window, val scope: Coroutin
     val player = app.player
     val library = app.library
     val prefs = app.preferences
+    var importDefaults: Set<ImportDefault> by mutableStateOf(ImportDefault.read(prefs))
     val graphics = PlayerGraphicsSettings(prefs)
     var terms by mutableStateOf(prefs.getInt("disclaimer.acceptedVersion", 0) >= 1)
     var onboarded by mutableStateOf(prefs.getBoolean("onboarding.completed", false))
     val online = app.online
+    var accessGuide by mutableStateOf<AccessHelp?>(null)
     private var accounts by mutableStateOf(AccountTasks(online.state.value, scope))
     val selection get() = accounts.selection
     val accountScope get() = accounts.scope
@@ -318,8 +319,6 @@ internal class Session(val app: Desktop, val window: Window, val scope: Coroutin
         val slot = playing.currentId ?: return
         playerSheet = PlayerSheet(tool,slot,playing.song?.key ?: return)
     }
-    val haze = HazeState()
-    val modalBackdrop = HazeState()
     var pageScrolling by mutableStateOf(false)
         private set
     private var scrollingFeeds = 0
@@ -407,8 +406,8 @@ internal class Session(val app: Desktop, val window: Window, val scope: Coroutin
     var theme by mutableStateOf(prefs.getInt("ui.theme", 0))
     var releaseHiddenUi by mutableStateOf(false)
     var backgroundEconomy by mutableStateOf(prefs.getBoolean("ui.backgroundEconomy", true))
-    val showGlass get() = blur && !background
-    var blur by mutableStateOf(prefs.getBoolean("ui.blur", true))
+    val motionEnabled get() = graphics.glass.motion && clientAnimations && !highContrast
+    val animateUi get() = motionEnabled && !background && !activity.quiet
     var highContrast by mutableStateOf(false)
     var clientAnimations by mutableStateOf(true)
     var titleBar by mutableStateOf<TitleBar?>(null)

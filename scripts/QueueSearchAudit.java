@@ -216,7 +216,7 @@ public final class QueueSearchAudit {
             position[0] += 5000;
             var player = new Playback(rows, rows.get(123).getId(), true, false, position[0], 480000,
                 .8f, Repeat.OFF, false, false, new Selection(), "", null, null, "", false, null, null,
-                null, false, "", "", 0, false, "", false);
+                null, false, "", "", 0, false, "", false, null);
             fields[0] = player;
             var snapshot = Saved.class.cast(constructor.newInstance(fields));
             if (periodic) write.invoke(file, snapshot, scenario.equals("queue") && position[0] > 5000);

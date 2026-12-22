@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package coda.ui
 
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import coda.core.AccessIssue
 import coda.network.originKey
 import coda.online.reviewedOrigin
 import coda.plugins.AddressGrant
@@ -12,6 +14,8 @@ import coda.plugins.PackageDecision
 import coda.plugins.PackageReviewInfo
 import coda.plugins.PluginFeatures
 import coda.plugins.PluginGrants
+import coda.plugins.refusals
+import coda.plugins.withDeclaredNetwork
 
 internal val featureLabels =
     mapOf(
@@ -32,9 +36,11 @@ private val onlineChanges = setOf("mutations", "upload", "reports")
 /** Edits are scoped to a single sheet and never change the request or live grants. */
 internal class ReviewDraft(
     val info: PackageReviewInfo,
+    defaults: Set<ImportDefault> = ImportDefault.standard,
 ) {
     val manifest get() = info.manifest
     private val prior = info.prior
+    val firstInstall = info.installing && prior == null && info.priorVersion == null && info.syncModes == null
     var confirmOrigin by mutableStateOf(false)
     val permissions =
         mutableStateMapOf<String, Boolean>().apply {
@@ -57,6 +63,17 @@ internal class ReviewDraft(
     val hasOnlineChanges get() = onlineChanges.any { it in features }
     val allowsOnlineChanges get() = onlineChanges.any { features[it] == true }
 
+    // Presentation only. Never grant a permission or invent a missing feature.
+    fun guidedFeatures(guide: AccessIssue?) = when (guide) {
+        AccessIssue.Playback -> listOf("playback")
+        AccessIssue.Download -> listOf("download", "playback")
+        AccessIssue.Probe -> listOf("probe")
+        AccessIssue.Search -> listOf("search")
+        AccessIssue.Automatic -> listOf("automatic", "probe")
+        AccessIssue.Catalog -> listOf("search", "automatic")
+        else -> emptyList()
+    }.filter { it in available && it in features }
+
     // Only remove requested capabilities. Never populate absent ones or
     // enable network access while applying a preset.
     fun disableOnlineChanges() {
@@ -67,12 +84,14 @@ internal class ReviewDraft(
     var login by mutableStateOf(prior?.loginPage == true)
     var cdn by mutableStateOf(prior?.dynamicMedia == true)
     var takeover by mutableStateOf(false)
+    val canLogin = "net" in permissions && "ui.web" in permissions && manifest.sources.any { "auth@1" in it.requires }
+    val canUseMedia = "net" in permissions && "playback" in available
     var origins by mutableStateOf(
         prior
             ?.addresses
             .orEmpty()
             .values
-            .filter { it.publicAccess == true }
+            .filter { it.publicAccess == true && it.cleartext != false }
             .joinToString("\n") { it.origin },
     )
     var media by mutableStateOf(
@@ -80,7 +99,7 @@ internal class ReviewDraft(
             ?.addresses
             .orEmpty()
             .values
-            .filter { it.audio == true }
+            .filter { it.audio == true && it.publicAccess != false && it.localIp == null && it.cleartext != false }
             .joinToString("\n") { it.origin },
     )
 
@@ -88,9 +107,12 @@ internal class ReviewDraft(
     // including manual edits and invalid lines still being typed.
     val httpTargets = run {
         val targets = manifest.extensions.network
-        val reserved = manifest.services.map { it.route.originKey() }.toSet()
+        val reserved = manifest.services.flatMap { service ->
+            listOfNotNull(service.route.originKey(),service.preset?.let { coda.network.networkOrigin(it)?.originKey() })
+        }.toSet()
+        val refused = prior?.addresses.orEmpty().refusals().keys
         (targets.declared + targets.audio + targets.inferred + prior?.addresses.orEmpty().keys)
-            .filter { it.startsWith("http://") && it !in targets.local && it !in reserved }
+            .filter { it.startsWith("http://") && it !in targets.local && it !in reserved && it !in refused }
             .mapNotNull(::validOrigin).distinct()
     }
 
@@ -114,8 +136,70 @@ internal class ReviewDraft(
         null
     }
 
-    fun selectedOrigins(audio: Boolean) =
-        (if (audio) media else origins).lineSequence().mapNotNull(::validOrigin).toSet()
+    // Match Android's explicit public declarations. Do not copy another
+    // plugin's hosts, infer HTTP consent from source code or lift a refusal.
+    private val refusals = prior?.addresses.orEmpty().refusals()
+    private val declared by lazy {
+        PluginGrants(addresses = refusals).withDeclaredNetwork(manifest)
+    }
+    private val publicTargets by lazy {
+        declared.addresses.filter { (origin, grant) ->
+            validOrigin(origin) != null && grant.publicAccess != false && grant.cleartext != false &&
+                (grant.publicAccess == true || grant.audio == true)
+        }
+    }
+    val publicNetwork get() = declared.hosts + publicTargets.keys
+
+    val declaredSelected get() = "net" !in permissions || permissions["net"] == true &&
+        declared.hosts.all { hosts[it] == true } && publicTargets.all { (address, grant) ->
+            (grant.publicAccess != true || address in selectedApi) &&
+                (grant.audio != true || features["playback"] != true || address in selectedAudio)
+        }
+    val requestedSelected get() = permissions.values.all { it } && available.all { features[it] == true } &&
+        (!canLogin || login) && (!canUseMedia || cdn) && declaredSelected
+
+    init {
+        if (firstInstall) {
+            for ((feature, option) in mapOf("automatic" to ImportDefault.Automatic,
+                "prefetch" to ImportDefault.Prefetch, "probe" to ImportDefault.Probe)) {
+                if (feature in available) features[feature] = option in defaults
+            }
+            // The entry script may contain a login hint. It cannot opt itself in.
+            login = canLogin && ImportDefault.LoginPage in defaults &&
+                manifest.toJson().optJSONObject("android")?.opt("interactiveLogin") == true
+            cdn = canUseMedia && ImportDefault.AudioCdn in defaults
+            val https = ImportDefault.DeclaredHttps in defaults
+            manifest.hosts.forEach { hosts[it] = https && it in declared.hosts }
+            if (https) addDeclaredTargets(publicTargets.filterKeys { it.startsWith("https://") })
+        }
+    }
+
+    fun allowDeclaredNetwork() {
+        if ("net" !in permissions) return
+        setPermission("net", true)
+        declared.hosts.forEach { hosts[it] = true }
+        addDeclaredTargets(publicTargets)
+    }
+
+    private fun addDeclaredTargets(targets: Map<String, AddressGrant>) {
+        val api = targets.filterValues { it.publicAccess == true }.keys
+        val audio = targets.filterValues { it.audio == true }.keys
+        origins = changeOrigins(origins, api, true)
+        if (features["playback"] == true) media = changeOrigins(media, audio, true)
+    }
+
+    fun allowRequested() {
+        manifest.permissions.forEach { setPermission(it, true) }
+        available.forEach { key -> if (key in features) features[key] = true }
+        login = canLogin
+        cdn = canUseMedia
+        allowDeclaredNetwork()
+    }
+
+    private val selectedApi by derivedStateOf { origins.lineSequence().mapNotNull(::validOrigin).toSet() }
+    private val selectedAudio by derivedStateOf { media.lineSequence().mapNotNull(::validOrigin).toSet() }
+
+    fun selectedOrigins(audio: Boolean) = if (audio) selectedAudio else selectedApi
 
     fun setHttp(origin: String, audio: Boolean, enabled: Boolean) {
         require(origin in httpTargets && (!audio || "playback" in available))
@@ -158,12 +242,15 @@ internal class ReviewDraft(
             val api = parse(origins)
             val audio = parse(media)
             val addresses =
-                (api + audio).associateWith { address ->
+                refusals + (api + audio).associateWith { address ->
+                    val denied = refusals[address]
+                    require(denied?.publicAccess != false && denied?.cleartext != false &&
+                        (address !in audio || denied?.audio != false)) { "该地址有拒绝记录，请核对网络权限" }
                     AddressGrant(
                         address,
                         publicAccess = true.takeIf { address in api },
                         cleartext = true.takeIf { address.startsWith("http://") },
-                        audio = true.takeIf { address in audio },
+                        audio = true.takeIf { address in audio } ?: denied?.audio,
                     )
                 }
             val hidden = (PluginGrants().deniedFeatures + prior?.deniedFeatures.orEmpty()) - features.keys
@@ -189,7 +276,7 @@ internal fun reviewedChoices(
         if (!page.selected) return@forEachIndexed
         try {
             val decision = page.read()
-            if (decision.enabled) {
+            if (page.info.installing && decision.enabled) {
                 require(page.manifest.sources.all { sources.add(it.id) }) {
                     "多个插件声明了相同的来源，请仅启用其中一个"
                 }

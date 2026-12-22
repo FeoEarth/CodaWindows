@@ -38,13 +38,14 @@ class MediaCacheTest {
     private class Origin(
         val bytes: ByteArray, val ignore: Boolean = false, val hold: Boolean = false, val rejectTail: Boolean = false,
         val rangeError: Int? = null, val fullError: Int? = null, val truncate: Boolean = false,
+        val managed: coda.library.ManagedFolder? = null,
     ) : AutoCloseable {
         private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 4)
         private val workers = Executors.newFixedThreadPool(4)
         val requests = CopyOnWriteArrayList<String>()
         val resume = CountDownLatch(1)
         val url = "http://media.invalid:${server.address.port}/track?signature=private"
-        val dir = kotlin.io.path.createTempDirectory().toFile()
+        val dir = managed?.path?.toFile() ?: kotlin.io.path.createTempDirectory().toFile()
         @Volatile var time = 1_700_000_000_000L
         @Volatile var allowed = true
         private val dns = object : Dns {
@@ -54,7 +55,7 @@ class MediaCacheTest {
             }
         }
         @Volatile var limit = 128
-        val cache = MediaCache(dir, dns, { time }, { limit })
+        val cache = MediaCache(dir, dns, { time }, managed, { limit })
         private val player = OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
             .callTimeout(6, TimeUnit.SECONDS).retryOnConnectionFailure(false).build()
 
@@ -162,6 +163,27 @@ class MediaCacheTest {
                 assertFalse(server.cache.valid(other))
             }
         }
+    }
+
+    @Test fun customCacheStopsServingAndCleaningAfterAMediaDriveIsReplaced() {
+        val root = kotlin.io.path.createTempDirectory("coda-music-")
+        try {
+            val store = coda.library.ManagedFolder(coda.library.StorageArea.Media,root,coda.library.uuid())
+            store.create()
+            Origin(plain,managed = store).use { server ->
+                val active = server.lease()
+                assertContentEquals(plain,server.read(active))
+                server.awaitIdle()
+                val name = server.dir.listFiles()!!.single { it.name.endsWith(".spool") }.name
+                java.nio.file.Files.move(store.path,root.resolve("detached"))
+                java.nio.file.Files.createDirectory(store.path)
+                val other = server.dir.resolve(name).apply { writeText("keep") }
+                server.read(active,code = 502)
+                assertFalse(server.cache.valid(active))
+                assertEquals("keep",other.readText())
+                assertFailsWith<IllegalStateException> { server.lease() }
+            }
+        } finally { root.toFile().deleteRecursively() }
     }
 
     @Test fun startupRemovesOnlyHostSpoolsAndNeverTraversesADirectoryLink() {

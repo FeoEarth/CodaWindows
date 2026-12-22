@@ -17,7 +17,7 @@ internal class SettingsSection(val name: String, val links: List<SettingsLink>)
 // Windows components, run a plugin or instantiate icons below the viewport.
 private val directory = listOf(
     SettingsSection("常用设置", listOf(
-        SettingsLink(Page.Appearance, "主题 深色 浅色 模糊 玻璃 播放页背景 背景画质 动态背景 流动背景 图形接口 渲染 GPU 加速 GPU加速 硬件加速 显卡 省电 流畅 均衡 高画质 Direct3D OpenGL CPU 画质 质量 性能 后台内存优化 后台省内存 内存占用 150 MB 低功耗 静态 无操作检测 无交互 等待时间 空闲时间 闲置 暂停动画 频谱") { R.Palette },
+        SettingsLink(Page.Appearance, "主题 深色 浅色 模糊 玻璃 液态玻璃 毛玻璃 透明度 减少透明度 折射 边缘色散 交互动效 动效 播放页背景 背景画质 动态背景 流动背景 图形接口 渲染 GPU 加速 GPU加速 硬件加速 显卡 省电 流畅 均衡 高画质 Direct3D OpenGL CPU 画质 质量 性能 后台内存优化 后台省内存 内存占用 150 MB 低功耗 静态 无操作检测 无交互 等待时间 空闲时间 闲置 暂停动画 频谱") { R.Palette },
         SettingsLink(Page.Shortcuts, "按键 键盘") { R.Keyboard },
         SettingsLink(Page.Network, "音质偏好 期望音质 下载 计费 全景声 封面 系统代理 Proxy 直连") { R.Headphones },
         SettingsLink(Page.Mix, "AutoMix 混音 响度 均衡 交叉淡化 过渡 预加载") { R.GraphicEq },
@@ -25,11 +25,11 @@ private val directory = listOf(
     )),
     SettingsSection("音乐来源", listOf(
         SettingsLink(Page.Account, "账号 登录 扫码 游客 排序 平台 剪贴板") { R.ManageAccounts },
-        SettingsLink(Page.CustomSources, "LX 自定义源管理 脚本 HTTP 一键允许") { R.Waves },
-        SettingsLink(Page.Plugins, "订阅 安装 权限 插件源 HTTP 一键允许") { R.Extension },
+        SettingsLink(Page.CustomSources, "LX 自定义源管理 脚本 HTTP 一键允许 批量授权 导入默认项 自动匹配") { R.Waves },
+        SettingsLink(Page.Plugins, "订阅 安装 权限 插件源 HTTP 一键允许 批量授权 导入默认项 签名服务") { R.Extension },
     )),
     SettingsSection("音乐库与数据", listOf(
-        SettingsLink(Page.Storage, "歌曲缓存 播放缓存 自动管理 清理 离线音乐") { R.Storage },
+        SettingsLink(Page.Storage, "歌曲缓存 播放缓存 自动管理 清理 离线音乐 自定义路径 下载位置 存储位置 缓存目录 歌词 封面 文件夹") { R.Storage },
         SettingsLink(Page.LocalSettings, "文件夹 扫描 隐藏 恢复 导出") { R.LibraryMusic },
         SettingsLink(Page.Transfer, "歌单 转移") { R.SyncAlt },
         SettingsLink(Page.Sync, "iCloud 共享文件夹 登录状态") { R.Sync },
@@ -90,7 +90,7 @@ internal fun Session.SettingsHome(page: Route, syncDir: String) {
             PreferenceLinks {
                 for (link in section.links) key(link.page) {
                     val status = when (link.page) {
-                        Page.Appearance -> "主题、背景与 GPU"
+                        Page.Appearance -> "主题、液态玻璃、动效与 GPU"
                         Page.Devices -> audioRoute.mode.title
                         Page.Mix -> if (directOutput) "直通中 · 已停用"
                             else if (playbackLayout().autoMix) "AutoMix · 已开启" else "AutoMix · 已关闭"

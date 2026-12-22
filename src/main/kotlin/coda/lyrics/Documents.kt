@@ -54,14 +54,32 @@ internal fun LyricSelection.cacheWeight(): Long {
         }
 }
 
-internal class Documents(private val folder: File) {
+internal class Documents(private val folder: File, private val storage: coda.library.StoragePaths? = null) {
     private data class CachedDocument(val lastModified: Long, val size: Long, val selection: LyricSelection)
     private val resolved = FastLruCache<Pair<String, Boolean>, CachedDocument>(24, 3L * 1024 * 1024) { it.selection.cacheWeight() }
 
-    private fun path(id: String, pinned: Boolean) = File(folder, (if (pinned) "chosen-" else "auto-") + id + ".json")
+    private val area = coda.library.StorageArea.Lyrics
+    private fun path(id: String, pinned: Boolean): File {
+        val parent = if (pinned) folder else storage?.managed(area)?.checked()?.toFile() ?: folder
+        return File(parent, (if (pinned) "chosen-" else "auto-") + id + ".json")
+    }
+
+    // Keep previously cached lyrics available offline after changing drives.
+    private fun lookup(id: String, pinned: Boolean, allowStale: Boolean): File? {
+        fun File.regular() = java.nio.file.Files.isRegularFile(toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        val file = runCatching { path(id,pinned) }.getOrNull()
+        if (file != null && file.regular()) return file
+        if (pinned || !allowStale || storage == null) return null
+        val name = "auto-$id.json"
+        File(folder,name).takeIf { it.regular() }?.let { return it }
+        return storage.folders.asReversed().firstNotNullOfOrNull { dir ->
+            if (dir.area != area || dir.path == storage.current(area)) null
+            else runCatching { dir.checked().resolve(name).toFile().takeIf { it.regular() } }.getOrNull()
+        }
+    }
 
     fun existsValid(id: String, pinned: Boolean, allowStale: Boolean): Boolean {
-        val file = path(id, pinned)
+        val file = lookup(id,pinned,allowStale) ?: return false
         val size = file.length()
         if (size !in 1..8_388_608) return false
         if (!pinned && !allowStale && System.currentTimeMillis() - file.lastModified() !in 0..86_400_000L) return false
@@ -71,7 +89,7 @@ internal class Documents(private val folder: File) {
     }
 
     fun read(id: String, pinned: Boolean, allowStale: Boolean): LyricSelection? = runCatching {
-        val file = path(id, pinned)
+        val file = lookup(id,pinned,allowStale) ?: return null
         val size = file.length()
         if (size !in 1..8_388_608) return null
         val mtime = file.lastModified()
@@ -99,7 +117,7 @@ internal class Documents(private val folder: File) {
 
     fun delete(id: String, pinned: Boolean): Boolean {
         resolved.remove(id to pinned)
-        return path(id, pinned).delete()
+        return runCatching { path(id, pinned).delete() }.getOrDefault(false)
     }
 
     fun clearCache() { resolved.clear() }

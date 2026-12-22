@@ -2,6 +2,8 @@
 package coda.online
 
 import coda.core.*
+import coda.accessHelp
+import coda.ui.matchTargets
 import coda.plugins.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -195,6 +197,24 @@ class QishuiMatchingTest {
             gate.refresh()
             assertFalse(cache.valid(result.url))
             assertFailsWith<LxCatalogRequired> { streams.resolve(song,Selection(),false) }
+        }
+
+    @Test fun freshManualLxAndARestrictedQishuiCatalogOfferBothPermissionSteps() =
+        fixture(automatic = false,maxSearches = 0) { gate,streams,_ ->
+            gate.host.grants("qishui",grants.copy(deniedFeatures = PluginGrants().deniedFeatures))
+            gate.refresh()
+            for (mode in listOf("custom","auto")) {
+                streams.mode = { mode }
+                for (song in listOf(original,original.copy(sourceId = "qq"))) {
+                    val missing = assertFailsWith<LxCatalogRequired> { streams.resolve(song,Selection(),false) }
+                    assertEquals(AccessHelp(AccessIssue.Catalog,song.sourceId),missing.accessHelp(song.sourceId))
+                    assertEquals(listOf("qishui"),gate.state.value.matchTargets(song.sourceId).map { it.second })
+                }
+            }
+            assertFalse(gate.lx.list().single().lxAutomatic)
+            assertFalse(gate.allowed("qishui","automatic"))
+            streams.mode = { "official" }
+            assertEquals("no-stream",assertFailsWith<PluginFailure> { streams.resolve(original,Selection(),false) }.code)
         }
 
     @Test fun savedCatalogIdsNeverOverrideARestrictedActiveTarget() =
@@ -519,13 +539,33 @@ class QishuiMatchingTest {
             assertFailsWith<PluginFailure> { streams.resolve(song,Selection("320k",id),false) }
         }
 
+    @Test fun guideDistinguishesPluginPlaybackDownloadAndQueryPermissions() =
+        fixture { gate,streams,_ ->
+            val song = original.copy(sourceId = "qishui",id = trackId)
+            streams.mode = { "official" }
+            gate.host.grants("qishui",grants.copy(deniedFeatures = setOf("playback")))
+            gate.refresh()
+            val access = assertFailsWith<PluginFailure> { streams.resolve(song,Selection(),false) }
+            assertEquals(AccessHelp(AccessIssue.Playback,"qishui"),access.accessHelp(song.sourceId))
+            gate.host.grants("qishui",grants.copy(deniedFeatures = setOf("probe","download")))
+            gate.refresh()
+            val row = streams.inventory(song).first { it.group == QualityGroup.Original }
+            assertEquals(AccessIssue.Probe,row.accessIssue)
+            val storage = assertFailsWith<PluginFailure> { streams.downloads.resolve(song,Selection(),false) }
+            assertEquals(AccessIssue.Download,storage.accessHelp(song.sourceId)?.issue)
+            assertEquals(listOf("qishui"),gate.state.value.matchTargets("qq").map { it.second })
+            assertTrue(gate.state.value.matchTargets("qishui").isEmpty())
+        }
+
     @Test fun aBlockedLxUrlNeverTriggersALowerTierRequest() =
         fixture(maxSearches = 0,script = """
             lx.send('inited',{sources:{wy:{type:'music',actions:['musicUrl'],qualitys:['320k','128k']}}})
             lx.on('request',async ({info}) => info.type === '320k' ? 'https://blocked.example.org/audio' : '$media')
-        """) { _,streams,_ ->
+        """) { gate,streams,_ ->
             val denied = assertFailsWith<PluginFailure> { streams.resolve(original,Selection(),false) }
             assertEquals("permission-denied",denied.code)
+            val id = gate.state.value.plugins.single { it.lx }.id
+            assertEquals(AccessHelp(AccessIssue.Plugin,id),denied.accessHelp(original.sourceId))
         }
 
     @Test fun aScriptErrorIsNotEvidenceOfAnUnavailableTier() =
@@ -575,7 +615,8 @@ class QishuiMatchingTest {
             val song = original.copy(sourceId = "qishui")
             val row = streams.inventory(song).single { it.group == QualityGroup.Custom }
             assertFalse(row.automatic)
-            assertFails { streams.resolve(song,Selection(),false) }
+            val blocked = assertFailsWith<PluginFailure> { streams.resolve(song,Selection(),false) }
+            assertEquals(AccessHelp(AccessIssue.LxAutomatic,row.selection.provider),blocked.accessHelp(song.sourceId))
             assertEquals(row.selection.provider,streams.resolve(song,row.selection,false).provider)
             gate.host.grants("netease",grants.copy(deniedFeatures = setOf("search")))
             assertFails { streams.resolve(song,row.selection,false) }

@@ -313,8 +313,10 @@ class LibraryTest {
 
     @Test fun downloadAndDelete() = verifyDestination(true)
     @Test fun privateDownload() = verifyDestination(false)
+    @Test fun customPrivateDownloadAndDelete() = verifyDestination(false,custom = true)
+    @Test fun customStagingKeepsTheExportFolderSeparate() = verifyDestination(true,custom = true)
 
-    private fun verifyDestination(export: Boolean) = runBlocking<Unit> {
+    private fun verifyDestination(export: Boolean, custom: Boolean = false) = runBlocking<Unit> {
         if (!Files.isExecutable(bin.resolve("ffmpeg"))) return@runBlocking
         val data = Files.readAllBytes(sample())
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -325,7 +327,12 @@ class LibraryTest {
         server.start()
         val gate = CompletableDeferred<Unit>()
         try {
-            DesktopLibrary(root.resolve("a"), bin) { _, _, _ ->
+            val paths = if (custom) {
+                val profile = Files.createDirectory(root.resolve("profile"))
+                StoragePaths(profile).select(setOf(StorageArea.Offline),Files.createDirectory(root.resolve("custom")))
+                StoragePaths(profile)
+            } else null
+            DesktopLibrary(root.resolve("a"), bin, null,paths) { _, _, _ ->
                 gate.await()
                 Stream("http://127.0.0.1:${server.address.port}/", exportable = export)
             }.use { a ->
@@ -341,7 +348,13 @@ class LibraryTest {
                 assertEquals(DownloadStatus.COMPLETE, result.downloads.single().status)
                 val file = Path.of(requireNotNull(a.offline(track)))
                 assertContentEquals(data, Files.readAllBytes(file))
-                assertEquals(root.resolve(if (export) "music" else "a/offline"), file.parent)
+                val destination = if (export) root.resolve("music") else paths?.current(StorageArea.Offline) ?: root.resolve("a/offline")
+                assertEquals(destination, file.parent)
+                if (paths != null) {
+                    val task = readCatalog(root.resolve("a/catalog.json")).tasks.single()
+                    assertEquals(if (export) null else paths.offlineId,task.storageId)
+                    assertFalse(Files.exists(root.resolve("a/offline")))
+                }
                 assertEquals(if (export) file.toString() else null, result.downloads.single().file)
                 if (!export) assertTrue(Files.list(root.resolve("music")).use { it.findAny().isEmpty })
                 var cleared = false
@@ -354,6 +367,15 @@ class LibraryTest {
                 if (!export) a.deleteDownload(id, false)
                 assertEquals(id, a.state.value.downloads.single().id)
                 assertEquals(file.toString(), a.offline(track))
+                if (custom && !export) {
+                    Files.delete(file)
+                    assertNull(a.offline(track))
+                    val added = a.enqueueDownloads(listOf(track to Selection()),false)
+                    assertEquals(1,added.added)
+                    withTimeout(15000) { a.state.first { it.downloads.single().status == DownloadStatus.COMPLETE } }
+                    assertEquals(id,a.state.value.downloads.single().id)
+                    assertContentEquals(data,Files.readAllBytes(file))
+                }
                 a.deleteDownload(id, true)
                 assertFalse(Files.exists(file))
             }

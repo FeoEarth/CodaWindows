@@ -346,6 +346,31 @@ class PlaybackTest {
         }
     }
 
+    @Test fun aDeniedTargetCatalogKeepsTheSongAndClearsTheGuideOnTheNextAttempt() {
+        val attempts = ConcurrentLinkedQueue<String>()
+        val source = object : Resolver {
+            override fun retryResolution() = false
+            override suspend fun resolve(song: Song, selection: Selection, refresh: Boolean): Stream {
+                attempts.add(song.id)
+                if (song.id == "first") throw coda.plugins.PluginFailure("signer-account","secret URL")
+                    .atProvider("qishui").atProvider("lx1")
+                throw java.net.SocketTimeoutException()
+            }
+        }
+        player(source = source).use { d ->
+            val songs = listOf(Song("qq","first","曲目"),Song("qq","second","曲目"))
+            d.play(songs)
+            waitFor("signer") { !d.state.value.playing && d.state.value.error != null }
+            assertEquals(listOf("first"),attempts.toList())
+            assertEquals(songs.first(),d.state.value.song)
+            assertEquals(AccessHelp(AccessIssue.SignerAccount,"qishui"),d.state.value.accessHelp)
+            assertFalse(d.state.value.error.orEmpty().contains("secret"))
+            d.play(songs.drop(1))
+            waitFor("timeout") { d.state.value.error?.contains("超时") == true }
+            assertNull(d.state.value.accessHelp)
+        }
+    }
+
     @Test fun automaticFailureSkipsAtMostOnePassAndStopsAtFiveConsecutiveSlots() {
         val attempts = ConcurrentLinkedQueue<String>()
         val source = Resolver { song, _, _ -> attempts.add(song.id); error("private path") }

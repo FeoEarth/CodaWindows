@@ -16,7 +16,7 @@ private val validFormatExt = Regex("[a-z0-9]{2,10}")
 private val probeSha256 = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
 private val probeHex = HexFormat.of()
 
-internal class MediaProbe(private val bin: Path, private val covers: Path) {
+internal class MediaProbe(private val bin: Path, private val covers: Path, private val customCovers: ManagedFolder? = null) {
     private suspend fun run(name: String, vararg args: String): ByteArray = coroutineScope {
         val program = bin.resolve(if (System.getProperty("os.name").startsWith("Windows")) "$name.exe" else name)
         val process = ProcessBuilder(program.toString(), "-v", "error", "-protocol_whitelist", "file",
@@ -59,13 +59,14 @@ internal class MediaProbe(private val bin: Path, private val covers: Path) {
             else -> ""
         }
         val picture = if (cover && streams.any { it.optJSONObject("disposition")?.optInt("attached_pic") == 1 }) {
-            val target = covers.resolve("$digest.jpg")
             try {
-                if (!Files.isRegularFile(target)) {
+                val target = (customCovers?.child("local",create = true) ?: covers).resolve("$digest.jpg")
+                if (!Files.isRegularFile(target,LinkOption.NOFOLLOW_LINKS)) {
                     val bytes = run("ffmpeg", "-format_whitelist", formats, "-i", path, "-map", "0:v:0",
                         "-frames:v", "1", "-vf", "scale=720:720:force_original_aspect_ratio=decrease",
                         "-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "pipe:1")
                     require(bytes.isNotEmpty())
+                    customCovers?.child("local")
                     target.atomicWrite(bytes, sync = false)
                 }
                 target.toString()

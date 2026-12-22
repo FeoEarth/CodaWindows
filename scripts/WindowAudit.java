@@ -733,19 +733,20 @@ public final class WindowAudit implements PreferencesFactory {
         Thread.sleep(2000);
         capture(frame, out, "small", log);
         if (!welcome && active(frame)) {
-            edt(() -> {
+            var previous = edt(() -> {
                 var session = CommandsKt.getSessions().get(frame);
-                session.setBlur(false);
+                var mode = session.getGraphics().getGlass().getMode();
+                session.getGraphics().getGlass().select(coda.ui.GlassMode.Off);
                 session.ask("下载说明", "请核对下载位置、音质和可用空间。".repeat(25),
                     "关闭", null, false, "", false, false, ignored -> kotlin.Unit.INSTANCE);
-                return null;
+                return mode;
             });
             awaitState(frame, log, "small opaque alert", s -> s.getPrompt() != null && ModalGate.INSTANCE.getActive());
             Thread.sleep(750);
             capture(frame, out, "small-alert", log);
             press(frame, new Robot(), KeyEvent.VK_ESCAPE, false);
             awaitState(frame, log, "small alert dismissed", s -> s.getPrompt() == null && !ModalGate.INSTANCE.getActive());
-            edt(() -> { CommandsKt.getSessions().get(frame).setBlur(true); return null; });
+            edt(() -> { CommandsKt.getSessions().get(frame).getGraphics().getGlass().select(previous); return null; });
         }
         View small = View.read(frame);
         Insets edge = Toolkit.getDefaultToolkit().getScreenInsets(small.gc);

@@ -67,6 +67,18 @@ internal fun PluginRecord.extensionDetails(root: File): ExtensionDetails {
         manifest.services.mapNotNull { spec -> spec.preset?.let { spec.id to it } }.toMap())
 }
 
+internal fun PluginRecord.signingIssue(source: String, account: String?): AccessIssue? =
+    manifest.services.firstNotNullOfOrNull { spec ->
+        if (spec.source != source) return@firstNotNullOfOrNull null
+        val binding = reviewedBinding(spec)
+        when {
+            binding == null -> AccessIssue.Signer
+            account.isNullOrEmpty() && !binding.anonymous -> AccessIssue.SignerGuest
+            !account.isNullOrEmpty() && account !in binding.accounts -> AccessIssue.SignerAccount
+            else -> null
+        }
+    }
+
 internal class Gateway(val host: PluginHost, val lx: LxRegistry, override val log: coda.Diagnostics? = null) : LyricProviders {
     private val mutable = MutableStateFlow(PlatformState())
     val state = mutable.asStateFlow()
@@ -171,7 +183,8 @@ internal class Gateway(val host: PluginHost, val lx: LxRegistry, override val lo
                                             installation = record.installation,
                                             shelves = if ("getSectionItems" in members && record.modes[id] == SourceMode.Enabled)
                                                 reg.exploreShelves(!account.isNullOrBlank()) else emptyList(),
-                                            serviceRevision = record.revision.takeIf { manifest.services.any { spec -> spec.source == id } })
+                                            serviceRevision = record.revision.takeIf { manifest.services.any { spec -> spec.source == id } },
+                                            signingIssue = record.signingIssue(id,account))
                                     }
                                 } catch (e: CancellationException) { throw e }
                                 catch (_: Exception) {

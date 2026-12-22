@@ -50,6 +50,9 @@ interface PlaybackControls : Player {
 
     fun chooseEndpoint(id: String?)
 
+    /** Monotonic output pressure counter. UI effects can back off without waking the audio thread. */
+    val outputWarnings: Long get() = 0L
+
     val audioRoute: StateFlow<AudioRoute>
 
     fun chooseOutputMode(mode: OutputMode)

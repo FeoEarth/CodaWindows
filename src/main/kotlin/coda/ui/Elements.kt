@@ -74,14 +74,13 @@ internal fun ShelfHeading(title: String, modifier: Modifier = Modifier, size: In
     val hover by source.collectIsHoveredAsState()
     val focus by source.collectIsFocusedAsState()
     val pressed by source.collectIsPressedAsState()
-    val shift by androidx.compose.animation.core.animateDpAsState(if (hover) 2.dp else 0.dp,
-        androidx.compose.animation.core.tween(120))
+    val shift by detailProgress(if (hover && detailMotion) 2f else 0f, 120)
     Row(modifier.heightIn(min = 34.dp).then(hand)
         .focusRing(focus, small)
         .clickable(source,null,role = Role.Button,onClickLabel = "查看全部",onClick = open)
         .padding(end = 4.dp),Arrangement.spacedBy(4.dp),Alignment.CenterVertically) {
         Line(title,Modifier.weight(1f,fill = false),size,LocalContentColor.current.copy(if (pressed) .64f else 1f),FontWeight.SemiBold)
-        Icon(R.ChevronRight,null,Modifier.size(18.dp).offset(x = shift),colors.primary)
+        Icon(R.ChevronRight,null,Modifier.size(18.dp).graphicsLayer { translationX = shift.dp.toPx() },colors.primary)
     }
 }
 

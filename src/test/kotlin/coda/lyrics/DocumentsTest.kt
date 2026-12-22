@@ -31,6 +31,28 @@ class DocumentsTest {
         )
     }
 
+    @Test fun customCacheNeverMovesPinnedLyricsAndStillReadsOfflineCopiesAfterReset() {
+        val data = folder.parentFile.toPath()
+        Files.createDirectories(data)
+        val parent = Files.createDirectory(root.toPath().resolve("另一位置"))
+        val area = coda.library.StorageArea.Lyrics
+        coda.library.StoragePaths(data).select(setOf(area),parent)
+        val live = coda.library.StoragePaths(data)
+        val custom = Documents(folder,live)
+        val id = "offset-" + "1".repeat(32)
+        custom.write(id,selection("手选"),true)
+        custom.write(id,selection("自动"),false)
+        assertTrue(folder.resolve("chosen-$id.json").isFile)
+        assertTrue(Files.isRegularFile(live.current(area).resolve("auto-$id.json")))
+        live.select(setOf(area),null)
+        val reset = coda.library.StoragePaths(data)
+        val docs = Documents(folder,reset)
+        assertEquals("自动",docs.read(id,false,true)?.document?.plain)
+        reset.clearGenerated(area)
+        assertNull(docs.read(id,false,true))
+        assertEquals("手选",docs.read(id,true,true)?.document?.plain)
+    }
+
     @Test fun oversizedManualLyricsStayOnDiskWithoutDisplacingOtherDocuments() {
         val small = selection("保留")
         val large = selection("a".repeat(1_600_000))

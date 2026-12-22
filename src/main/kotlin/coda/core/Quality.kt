@@ -45,6 +45,7 @@ data class QualityOption(
     val issue: String? = null, val verified: QualityFacts? = null,
     val cached: Boolean = false, val account: String? = null,
     val revision: Triple<String,Long,String>? = null, val hasOptions: Boolean = false, val automatic: Boolean = false,
+    val accessIssue: AccessIssue? = null,
 )
 data class QualityFacts(
     val quality: String, val format: String, val durationMs: Long,

@@ -2,8 +2,6 @@
 // Desktop counterpart of Coda 0.1.7 SongCommentsColumn.
 package coda.ui
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -268,8 +266,9 @@ private fun CommentHeader(hot: Boolean, enabled: Boolean, select: (Boolean) -> U
         Box(Modifier.align(Alignment.CenterEnd).padding(top = if (stacked) 34.dp else 0.dp)
             .width(segment).height(31.dp).clip(small).background(Color.White.copy(.09f)).padding(2.dp)
             .semantics { contentDescription = "评论排序" }) {
-            val offset by animateDpAsState(if (hot) 0.dp else (segment - 4.dp) / 2,tween(160))
-            Box(Modifier.offset(x = offset).fillMaxWidth(.5f).fillMaxHeight().background(Color.White.copy(.22f),small))
+            val shift by detailProgress(if (hot) 0f else 1f, 160)
+            Box(Modifier.offset { IntOffset(((segment - 4.dp) * (.5f * shift)).roundToPx(), 0) }
+                .fillMaxWidth(.5f).fillMaxHeight().background(Color.White.copy(.22f), small))
             Row(Modifier.fillMaxSize()) {
                 for (choice in listOf(true,false)) {
                     Box(Modifier.weight(1f).fillMaxHeight().clip(small)

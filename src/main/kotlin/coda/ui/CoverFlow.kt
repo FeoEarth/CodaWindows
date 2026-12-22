@@ -472,8 +472,14 @@ internal class CoverFlowMotion(initial: Int) {
         release++
     }
 
-    suspend fun settle(index: Int) {
+    suspend fun settle(index: Int, animate: Boolean = true) {
         if (dragging) return
+        if (!animate) {
+            animation.snapTo(index.toFloat())
+            finger = null
+            velocity = 0f
+            return
+        }
         finger?.let { animation.snapTo(it) }
         finger = null
         val distance = index - animation.value
@@ -533,7 +539,8 @@ private fun Session.CoverFlow(cards: List<Sleeve>, visit: CoverFlowVisit, row: P
         else r.cached[cacheKey]
     }
     val motion = remember(row) { CoverFlowMotion(index) }
-    LaunchedEffect(motion, index, motion.dragging, motion.release) { motion.settle(index) }
+    val animated = detailMotion
+    LaunchedEffect(motion, index, motion.dragging, motion.release, animated) { motion.settle(index, animated) }
     val count = cards.size
     val caption by remember(motion, count) {
         derivedStateOf { motion.position.roundToInt().coerceIn(0, count - 1) }
@@ -634,7 +641,8 @@ private fun Session.CoverFlow(cards: List<Sleeve>, visit: CoverFlowVisit, row: P
         val side = with(d) { geom.side.toDp() }
         Box(Modifier.fillMaxSize().clipToBounds()) {
             val progress = key(index) {
-                animateFloatAsState(if (r.flowBack) 1f else 0f, tween(370, easing = LinearEasing))
+                val target = if (r.flowBack) 1f else 0f
+                if (animated) animateFloatAsState(target, tween(370, easing = LinearEasing)) else rememberUpdatedState(target)
             }
             val flip by remember(progress) { derivedStateOf { CoverFlowPhysics.flipEased(progress.value) * 2f } }
             val showingBack by remember(progress) { derivedStateOf { flip >= 1f } }

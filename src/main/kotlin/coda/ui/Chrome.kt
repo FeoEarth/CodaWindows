@@ -3,7 +3,6 @@
 @file:Suppress("DEPRECATION")
 package coda.ui
 
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -18,7 +17,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.path
@@ -215,7 +213,7 @@ internal fun Session.BottomChrome(chrome: WindowChrome, modifier: Modifier) {
     if (chrome.stacked) {
         Column(bounds, verticalArrangement = Arrangement.spacedBy(chrome.gap)) {
             PlayerCapsule(Modifier.fillMaxWidth().height(52.dp), origin, compact = true)
-            GlassCapsule(Modifier.fillMaxWidth().height(chrome.tabHeight)) {
+            GlassCapsule(Modifier.fillMaxWidth().height(chrome.tabHeight), GlassRole.Floating) {
                 Tabs(tabs, selected, compact = true, inline = chrome.short)
             }
         }
@@ -257,7 +255,7 @@ internal fun Modifier.playerHint(label: String): Modifier {
 private fun Session.PlayerCapsule(modifier: Modifier, origin: Modifier, compact: Boolean) {
     val hint = remember { mutableStateOf<PlayerHint?>(null) }
     Box(modifier) {
-        GlassCapsule(Modifier.fillMaxSize().then(origin)) {
+        GlassCapsule(Modifier.fillMaxSize().then(origin), GlassRole.Floating) {
             CompositionLocalProvider(LocalPlayerHints provides hint) {
                 if (compact) MiniBar() else Controls()
             }
@@ -279,7 +277,7 @@ private fun Session.PlayerCapsule(modifier: Modifier, origin: Modifier, compact:
 private fun Session.TabCapsule(items: List<Shortcut>, selected: Page, width: Dp) {
     val hint = remember { mutableStateOf<Shortcut?>(null) }
     Box(Modifier.fillMaxHeight().width(width)) {
-        GlassCapsule(Modifier.fillMaxSize()) { Tabs(items, selected, compact = false, hint = hint) }
+        GlassCapsule(Modifier.fillMaxSize(), GlassRole.Floating) { Tabs(items, selected, compact = false, hint = hint) }
         hint.value?.let { item ->
             val cell = (width - 8.dp) / items.size
             val dx = cell * (items.indexOf(item) - (items.size - 1) / 2f)
@@ -290,6 +288,32 @@ private fun Session.TabCapsule(items: List<Shortcut>, selected: Page, width: Dp)
     }
 }
 
+// The front follows the pointer. The back catches up on a softer spring.
+// Bound the extension even on a jump across multiple items, and keep the
+// leading edge anchored so the pill cannot grow past the ends of its rail.
+internal fun tabStretch(front: Float, tail: Float) = (front - tail).coerceIn(-.35f, .35f)
+
+@Composable
+private fun TabSelection(cell: Dp, compact: Boolean, index: Int, pointer: State<Float?>, last: Int) {
+    val scene = LocalChromeGlass.current
+    val finger = pointer.value
+    val target = finger ?: index.toFloat()
+    val motion = detailMotion
+    val front = if (motion) animateFloatAsState(target, if (finger != null) snap() else
+        spring(.84f, 620f, visibilityThreshold = .003f)) else rememberUpdatedState(target)
+    val tail = if (motion && scene.tier != GlassTier.Off)
+        animateFloatAsState(target, spring(.77f, 285f, visibilityThreshold = .004f)) else front
+    fun position() = (finger ?: front.value).coerceIn(0f, last.toFloat())
+    GlassFace(Modifier.offset { IntOffset((cell * position()).roundToPx(), 0) }.width(cell).fillMaxHeight()
+        .padding(horizontal = if (compact) 4.dp else 2.dp, vertical = if (compact) 0.dp else 1.5.dp)
+        .graphicsLayer {
+            val stretch = tabStretch(position(), tail.value.coerceIn(0f, last.toFloat()))
+            scaleX = 1f + kotlin.math.abs(stretch)
+            scaleY = 1f - kotlin.math.abs(stretch) * .21f
+            translationX = -.5f * stretch * size.width
+        }, scene, GlassRole.Selection, CircleShape)
+}
+
 @Composable
 private fun Session.Tabs(items: List<Shortcut>, selected: Page, compact: Boolean, inline: Boolean = false,
                          hint: MutableState<Shortcut?>? = null) {
@@ -298,17 +322,13 @@ private fun Session.Tabs(items: List<Shortcut>, selected: Page, compact: Boolean
         val cell = maxWidth / items.size
         val smallStack = compact && maxHeight < 56.dp
         val iconSize = if (compact) (if (smallStack) 20 else 23) else (cell.value * .37f).roundToInt().coerceIn(19, 23)
-        var drag by remember { mutableStateOf<Float?>(null) }
-        val index = drag?.roundToInt() ?: items.indexOfFirst { it.page == selected }
-        if (index >= 0) {
-            val offset by animateDpAsState(cell * (drag ?: index.toFloat()),
-                if (!motion || drag != null) snap() else spring(dampingRatio = .82f, stiffness = 560f, visibilityThreshold = .5.dp))
-            val shade = if (colors.background.luminance() < .4f) Color.White.copy(.10f) else Color.Black.copy(.075f)
-            // GlassTabBar and LiquidGlassTabBarMotion use different resting pill insets.
-            Box(Modifier.offset { IntOffset(offset.roundToPx(), 0) }.width(cell).fillMaxHeight()
-                .padding(horizontal = if (compact) 4.dp else 2.dp, vertical = if (compact) 0.dp else 1.5.dp)
-                .clip(CircleShape).background(shade))
+        val pointer = remember(items) { mutableStateOf<Float?>(null) }
+        var drag by pointer
+        val dragging by remember(pointer) { derivedStateOf { pointer.value != null } }
+        val index by remember(pointer, selected) {
+            derivedStateOf { pointer.value?.roundToInt() ?: items.indexOfFirst { it.page == selected } }
         }
+        if (index >= 0) TabSelection(cell, compact, index, pointer, items.lastIndex)
         Row(Modifier.fillMaxSize().selectableGroup().pointerInput(items) {
             fun track(x: Float) {
                 // GlassTabBar switches live without reselecting (which would pop the stack).
@@ -333,16 +353,20 @@ private fun Session.Tabs(items: List<Shortcut>, selected: Page, compact: Boolean
                 val hovered by source.collectIsHoveredAsState()
                 val focused by source.collectIsFocusedAsState()
                 val pressed by source.collectIsPressedAsState()
-                val lift by animateFloatAsState(when {
-                    !motion -> 1f
-                    pressed && drag == null -> 1.12f
+                val lift by if (!motion) rememberUpdatedState(1f) else animateFloatAsState(when {
+                    pressed && !dragging -> 1.12f
                     n == index && !compact -> 1.06f
-                    hovered && drag == null -> 1.04f
+                    hovered && !dragging -> 1.04f
                     else -> 1f
                 }, spring(dampingRatio = .76f, stiffness = 580f))
                 val ink = colors.onSurface
-                val highlight by detailProgress(if (hovered && n != index && drag == null) .052f else 0f, 120)
-                val tint = if (n == index) colors.primary else ink.copy(.8f)
+                val highlight by detailProgress(if (hovered && n != index && !dragging) .052f else 0f, 120)
+                val tint = when {
+                    n != index -> ink.copy(.8f)
+                    !LocalChromeGlass.current.tier.refracts -> colors.primary
+                    compact -> colors.onPrimaryContainer
+                    else -> colors.secondary
+                }
                 val glyphSize = (if (inline) 17 else iconSize) + if (item.page == Page.Library) 3 else 0
                 // Let the layer consume the spring value without rebuilding all tabs.
                 val glyph = Modifier.size(glyphSize.dp).graphicsLayer { scaleX = lift; scaleY = lift }
@@ -352,7 +376,7 @@ private fun Session.Tabs(items: List<Shortcut>, selected: Page, compact: Boolean
                     .drawBehind { if (highlight > 0f) drawRect(ink, alpha = highlight) }
                     .selectable(item.page == selected, source, indication = null, role = Role.Tab) { shortcut(item.page) }
                 if (!compact) {
-                    if (hint != null && hovered && !pressed && drag == null) {
+                    if (hint != null && hovered && !pressed && !dragging) {
                         DelayedHint(hint, item)
                     }
                     Box(slot.then(hit).semantics { contentDescription = item.label }, contentAlignment = Alignment.Center) {

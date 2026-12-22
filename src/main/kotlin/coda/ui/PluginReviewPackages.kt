@@ -17,21 +17,27 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
+import coda.core.AccessIssue
 import coda.online.permissionLabels
 import coda.plugins.*
 
 @Composable
-internal fun ReviewPackages(request: PackageReview) {
-    val pages = remember(request) { request.pages.map(::ReviewDraft) }
+internal fun ReviewPackages(request: PackageReview, defaults: Set<ImportDefault>) {
+    val pages = remember(request) { request.pages.map { ReviewDraft(it, defaults) } }
     val multiple = pages.size > 1
     var index by remember { mutableStateOf(0) }
-    var tab by remember { mutableStateOf(0) }
+    val guide = request.guide?.takeIf { !multiple && !pages.first().info.installing }
+    var tab by remember { mutableIntStateOf(when {
+        multiple -> 3
+        guide != null -> 1
+        else -> 0
+    }) }
     var error by remember { mutableStateOf("") }
     var validationAttempt by remember { mutableIntStateOf(0) }
     val page = pages[index]
     val selected = pages.filter { it.selected }
     val installing = page.info.installing
-    val tabs = listOf("概览","权限","网络") + if (multiple) listOf("批量设置") else emptyList()
+    val tabs = listOf("概览","权限","网络") + if (multiple) listOf("批量授权") else emptyList()
     fun focus(i: Int) {
         index = i
         if (tab == 3) tab = 0
@@ -39,7 +45,7 @@ internal fun ReviewPackages(request: PackageReview) {
     }
     CodaSheet(request::dismiss, width = if (multiple) 840.dp else 612.dp, height = 665.dp) {
         ReviewHeading(when {
-            !installing -> "插件权限"
+            !installing -> if (multiple) "批量管理插件权限" else "插件权限"
             multiple -> "批量审核插件"
             page.info.priorVersion != null -> "更新插件"
             else -> "安装插件"
@@ -66,7 +72,9 @@ internal fun ReviewPackages(request: PackageReview) {
                     }
                     Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=5.dp),
                         horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                        tabs.forEachIndexed { i,name ->
+                        val order = if (multiple) listOf(3,0,1,2) else tabs.indices
+                        order.forEach { i ->
+                            val name = tabs[i]
                             val active = i == tab
                             val source = remember { MutableInteractionSource() }
                             val hover by source.collectIsHoveredAsState()
@@ -98,13 +106,13 @@ internal fun ReviewPackages(request: PackageReview) {
                                         "${page.info.priorVersion} → ${page.manifest.version}" else page.manifest.version
                                     Caption(listOfNotNull(version, page.manifest.author?.let(::reviewLabel)).joinToString("  ·  "))
                                 }
-                                if (!page.selected) ReviewWarning("此插件未选中，本次不会安装。")
+                                if (!page.selected) ReviewWarning("此插件未选中，本次会跳过。")
                             }
                             when(tab) {
                                 0 -> Overview(page) { error = "" }
-                                1 -> Permissions(page)
+                                1 -> Permissions(page, guide)
                                 2 -> Network(page) { error = "" }
-                                3 -> Batch(pages,selected)
+                                3 -> Batch(pages,selected,::focus)
                             }
                         }
                     }
@@ -112,12 +120,14 @@ internal fun ReviewPackages(request: PackageReview) {
             }
         }
         val action = when {
+            !installing && multiple -> "保存 ${selected.size} 项"
             !installing -> "保存权限"
             multiple -> "安装 ${selected.size} 项"
             page.info.priorVersion != null -> "确认更新"
             else -> "确认安装"
         }
         val summary = when {
+            !installing && multiple -> "已选 ${selected.size} / ${pages.size}  ·  不改变启用状态"
             multiple -> "已选 ${selected.size} / ${pages.size}   ·   启用 ${selected.count { it.enable }} 项"
             installing && !page.enable -> "安装后保持停用"
             else -> page.manifest.id
@@ -179,13 +189,14 @@ private fun Overview(page: ReviewDraft, onEdit: () -> Unit) {
             ReviewToggle("确认从新来源更新此插件",page.confirmOrigin) { page.confirmOrigin=it; onEdit() }
         }
     }
-    if (page.info.signature == null) ReviewWarning(if (page.info.priorVersion != null)
+    if (page.info.signature == null) ReviewWarning(if (page.info.installing && page.info.priorVersion != null)
         "插件包未签名。请核实作者和来源，更新会清除原登录状态。"
         else "插件包未签名。只安装你信任的插件，可在「权限」中关闭用不到的操作。")
     if (page.info.conflict.isNotEmpty()) {
         ReviewWarning(page.info.conflict)
         ReviewToggle("同意替换现有来源",page.takeover,"其他插件中的同名来源会停用。",page.enable) { page.takeover=it; onEdit() }
     }
+    SelectedAccess(listOf(page))
     HttpAccess(page, onEdit, overview = true)
     ReviewGroup("安装信息") {
         ReviewText("${manifest.id}   ·   ${manifest.version}",true)
@@ -234,7 +245,13 @@ private fun Overview(page: ReviewDraft, onEdit: () -> Unit) {
 }
 
 @Composable
-private fun Permissions(page: ReviewDraft) {
+private fun Permissions(page: ReviewDraft, guide: AccessIssue?) {
+    val first = page.guidedFeatures(guide)
+    if (guide == null) GrantPresets(listOf(page))
+    else ReviewGroup("权限引导") {
+        ReviewText(guide.steps(lx = false))
+        first.forEach { key -> FeatureToggle(page,key) }
+    }
     ReviewGroup("插件可以使用") {
         if (page.permissions.isEmpty()) ReviewText("没有申请额外权限")
         page.manifest.permissions.forEach { key ->
@@ -245,17 +262,17 @@ private fun Permissions(page: ReviewDraft) {
                 page.permissions["net"]==true && page.permissions["ui.web"]==true) { page.login=it }
         }
     }
-    ReviewGroup("允许的操作") {
-        if (page.hasOnlineChanges) {
-            ReviewText("只想听歌时，可关闭下面的在线修改、文件上传和播放记录上报。插件仍能访问已授权的网站。")
-            Pill(if (page.allowsOnlineChanges) "关闭修改、上传和上报" else "已关闭修改、上传和上报",
-                enabled = page.allowsOnlineChanges) { page.disableOnlineChanges() }
-            HorizontalDivider(color = colors.outlineVariant)
-        }
-        featureLabels.forEach { (key,name) ->
-            page.features[key]?.let { value -> ReviewToggle(name,value) { page.features[key]=it } }
-        }
+    if (guide != null) GrantPresets(listOf(page))
+    val remaining = featureLabels.keys.filter { it !in first && it in page.features }
+    if (remaining.isNotEmpty()) ReviewGroup(if (first.isEmpty()) "允许的操作" else "其他操作") {
+        if (page.hasOnlineChanges) ReviewText("只想听歌时，可在上方关闭在线修改、文件上传和播放记录上报。插件仍能访问已授权的网站。")
+        remaining.forEach { key -> FeatureToggle(page,key) }
     }
+}
+
+@Composable
+private fun FeatureToggle(page: ReviewDraft, key: String) {
+    ReviewToggle(featureLabels.getValue(key),page.features[key] == true) { page.features[key] = it }
 }
 
 @Composable
@@ -335,25 +352,147 @@ private fun Network(page: ReviewDraft, onEdit: () -> Unit) {
 }
 
 @Composable
-private fun Batch(pages: List<ReviewDraft>, selected: List<ReviewDraft>) {
-    ReviewGroup("选择要安装的插件") {
-        BatchRow("安装",pages.size,selected.size) { on -> pages.forEach { it.selected=on } }
+private fun SelectedAccess(pages: List<ReviewDraft>) {
+    val fresh = pages.filter { it.firstInstall }
+    if (fresh.isEmpty()) return
+    val choices = buildList {
+        if (fresh.any { p -> p.permissions["net"] == true &&
+            (p.hosts.any { it.value && it.key != "*" } || p.origins.contains("https://")) }) add("声明的公网 HTTPS 地址")
+        if (fresh.any { it.cdn && it.features["playback"] == true }) add("其他公网 HTTPS 音频域名")
+        if (fresh.any { it.login }) add("交互登录页面")
+        for (feature in listOf("automatic", "prefetch", "probe")) {
+            if (fresh.any { it.features[feature] == true }) add(featureLabels.getValue(feature))
+        }
     }
-    if (selected.isEmpty()) return
-    ReviewGroup("应用到已选插件") {
-        ReviewText("只会调整已申请对应权限的插件。域名、登录页面、来源变更和冲突需分别确认。")
-        BatchRow("安装后启用",selected.size,selected.count { it.enable }) { on -> selected.forEach { it.enable=on } }
-        for ((key,label) in permissionLabels) {
-            val matches = selected.filter { key in it.permissions }
-            if (matches.isNotEmpty()) BatchRow(label,matches.size,matches.count { it.permissions[key]==true }) { on ->
-                matches.forEach { it.setPermission(key,on) }
+    if (choices.isNotEmpty()) ReviewText("新插件已勾选" + choices.joinToString("、") + "。可在「权限」和「网络」中逐项调整。")
+}
+
+@Composable
+private fun GrantPresets(selected: List<ReviewDraft>, batch: Boolean = false) {
+    val network = selected.filter { "net" in it.permissions }
+    val hasHttp = network.any { page -> page.publicNetwork.any { it.startsWith("http://") } }
+    ReviewGroup("快速选择") {
+        ReviewText("全选会允许所选插件申请的操作及声明的公网地址，包括支持的登录、自动匹配和动态音频。")
+        val risks = buildList {
+            fun includes(name: String) = selected.any { name in it.available }
+            if (includes("mutations")) add("修改在线内容")
+            if (includes("reports")) add("上报播放记录")
+            if (includes("upload")) add("上传所选文件")
+            if (includes("prefetch") || includes("probe")) add("提前解析或查询音质（可能消耗额度）")
+        }
+        val warning = buildList {
+            if (risks.isNotEmpty()) add("全选会允许" + risks.joinToString("、") + "。")
+            if (hasHttp) add("声明的公网地址含明文 HTTP，传输可能被窃听或篡改。")
+        }
+        if (warning.isNotEmpty()) ReviewWarning(warning.joinToString(""))
+        PreferenceActions {
+            val all = selected.all { it.requestedSelected }
+            Pill(if (all) "已全选申请项" else "全选申请项", R.DoneAll, true, enabled = !all) {
+                selected.forEach { it.allowRequested() }
+            }
+            val declaredNetwork = network.filter { it.publicNetwork.isNotEmpty() }
+            if (declaredNetwork.isNotEmpty()) {
+                val declared = declaredNetwork.all { it.declaredSelected }
+                Pill(if (declared) "已授权声明的公网地址" else "授权声明的公网地址", enabled = !declared) {
+                    declaredNetwork.forEach { it.allowDeclaredNetwork() }
+                }
+            }
+            if (selected.any { it.hasOnlineChanges }) {
+                val active = selected.any { it.allowsOnlineChanges }
+                Pill(if (active) "关闭修改、上传和上报" else "已关闭修改、上传和上报",
+                    enabled = active) { selected.forEach { it.disableOnlineChanges() } }
+            }
+        }
+        if (batch) BatchHttp(network)
+        ReviewText("各插件只获得自己的地址，已拒绝的地址仍会被阻止。访问所有公网域名、脚本中推测出的地址和签名服务需单独确认。")
+        if (network.isNotEmpty()) {
+            var expanded by remember { mutableStateOf(false) }
+            Disclosure("核对声明的公网地址", expanded) { expanded = !expanded }
+            if (expanded) network.forEach { page ->
+                ReviewText(reviewLabel(page.manifest.name), true)
+                ReviewText(page.publicNetwork.sorted().joinToString("、").ifEmpty { "没有可批量授权的公网地址" })
             }
         }
     }
 }
 
 @Composable
-private fun BatchRow(name: String, total: Int, count: Int, change: (Boolean) -> Unit) {
+private fun BatchHttp(selected: List<ReviewDraft>) {
+    val http = selected.filter { it.permissions["net"] == true && it.httpSuggestions.isNotEmpty() }
+    if (http.isNotEmpty()) {
+        HorizontalDivider(color = colors.outlineVariant)
+        val total = http.sumOf { it.httpSuggestions.size }
+        val all = http.all { it.allHttpSelected(it.selectedOrigins(false), it.selectedOrigins(true)) }
+        ReviewToggle("一键允许各自所列 HTTP 地址（$total 个）", all,
+            "包含脚本中发现的地址，允许播放时也可用于音频。明文 HTTP 可能被窃听或篡改。") { on ->
+            http.forEach { it.setAllHttp(on) }
+        }
+        var show by remember { mutableStateOf(false) }
+        Disclosure("查看每个插件的 HTTP 地址", show) { show = !show }
+        if (show) http.forEach { page ->
+            ReviewText(reviewLabel(page.manifest.name), true)
+            ReviewText(page.httpSuggestions.sorted().joinToString("\n"))
+        }
+    }
+}
+
+@Composable
+private fun Batch(pages: List<ReviewDraft>, selected: List<ReviewDraft>, focus: (Int) -> Unit) {
+    val installing = pages.first().info.installing
+    ReviewGroup("本次选择") {
+        BatchRow("插件", pages.size, selected.size) { on -> pages.forEach { it.selected = on } }
+        SelectedAccess(selected)
+        val unsigned = selected.count { it.info.signature == null }
+        if (unsigned > 0) ReviewWarning("已选插件中有 $unsigned 个未签名。请核对名称、版本和来源，只授权信任的插件。")
+        val attention = selected.filter { it.info.changedOrigin && !it.confirmOrigin ||
+            it.info.conflict.isNotEmpty() && it.enable && !it.takeover }
+        if (attention.isNotEmpty()) Pill("核对来源变更或冲突（${attention.size}）", R.Warning) {
+            focus(pages.indexOf(attention.first()))
+        }
+        var expanded by remember { mutableStateOf(false) }
+        Disclosure("逐项检查版本和来源", expanded) { expanded = !expanded }
+        if (expanded) pages.forEachIndexed { i, page ->
+            Bar {
+                CodaCheck(page.selected, { page.selected = it })
+                Column(Modifier.weight(1f)) {
+                    Line(reviewLabel(page.manifest.name) + " · " + page.manifest.version)
+                    Caption(page.info.origin)
+                }
+                Pill("调整") { focus(i) }
+            }
+        }
+    }
+    if (selected.isEmpty()) return
+    GrantPresets(selected,batch = true)
+    ReviewGroup("应用到已选插件") {
+        if (installing) BatchRow("安装后启用",selected.size,selected.count { it.enable }) { on -> selected.forEach { it.enable=on } }
+        for ((key,label) in permissionLabels) {
+            val matches = selected.filter { key in it.permissions }
+            if (matches.isNotEmpty()) BatchRow(label,matches.size,matches.count { it.permissions[key]==true }) { on ->
+                matches.forEach { it.setPermission(key,on) }
+            }
+        }
+        val login = selected.filter { it.canLogin && it.permissions["net"] == true && it.permissions["ui.web"] == true }
+        if (login.isNotEmpty()) BatchRow("交互登录页面", login.size, login.count { it.login }) { on ->
+            login.forEach { it.login = on }
+        }
+        val cdn = selected.filter { it.canUseMedia && it.permissions["net"] == true && it.features["playback"] == true }
+        if (cdn.isNotEmpty()) BatchRow("其他公网 HTTPS 音频", cdn.size, cdn.count { it.cdn }) { on ->
+            cdn.forEach { it.cdn = on }
+        }
+    }
+    ReviewGroup("允许的操作") {
+        for ((key,label) in featureLabels) {
+            val matches = selected.filter { key in it.available }
+            if (matches.isNotEmpty()) BatchRow(label,matches.size,matches.count { it.features[key] == true }) { on ->
+                matches.forEach { it.features[key] = on }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BatchRow(name: String, total: Int, count: Int, change: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min=43.dp),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(7.dp)) {
         Line(name,Modifier.weight(1f))

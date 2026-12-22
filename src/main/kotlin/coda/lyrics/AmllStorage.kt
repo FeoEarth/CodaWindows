@@ -69,6 +69,7 @@ private object AmllTransport {
 
 internal class AmllStorage(
     directory: File,
+    private val managed: coda.library.ManagedFolder? = null,
     private val now: () -> Long = System::currentTimeMillis,
     private val request: suspend (String, String) -> ByteArray? = AmllTransport::get,
 ) {
@@ -99,7 +100,9 @@ internal class AmllStorage(
         if (cached == null) runInterruptible(Dispatchers.IO) {
             saved = null
             try {
-                if (disk.length() in 1..INDEX_LIMIT.toLong()) {
+                if (managed?.let { dir -> runCatching { dir.child("amll") }.isSuccess } != false &&
+                    Files.isRegularFile(disk.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS) &&
+                    disk.length() in 1..INDEX_LIMIT.toLong()) {
                     cached = disk.inputStream().use(AmllIndex::parse)
                     saved = disk.lastModified()
                 }
@@ -115,7 +118,9 @@ internal class AmllStorage(
                 failure = null
                 withContext(Dispatchers.IO) {
                     try {
-                        disk.parentFile?.mkdirs()
+                        if (managed != null) {
+                            if (runCatching { managed.child("amll",create = true) }.isFailure) return@withContext
+                        } else disk.parentFile?.mkdirs()
                         val temp = File.createTempFile("amll-", ".tmp", disk.parentFile)
                         try {
                             temp.writeBytes(bytes)
@@ -151,8 +156,10 @@ internal class AmllStorage(
 
     companion object {
         @Volatile private var shared: AmllStorage? = null
-        fun forCache(directory: File): AmllStorage = shared ?: synchronized(this) {
-            shared ?: AmllStorage(File(directory, "amll")).also { shared = it }
+        @Synchronized fun forCache(directory: File, managed: coda.library.ManagedFolder? = null): AmllStorage {
+            val folder = File(managed?.path?.toFile() ?: directory, "amll")
+            return shared?.takeIf { it.disk.parentFile == folder && it.managed == managed }
+                ?: AmllStorage(folder,managed).also { shared = it }
         }
         fun releaseShared(before: Long = System.nanoTime()) { shared?.releaseCached(before) }
     }

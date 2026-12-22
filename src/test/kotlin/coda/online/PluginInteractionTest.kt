@@ -40,6 +40,67 @@ class PluginInteractionTest {
         assertEquals(keys, minimal.features.keys.toSet())
     }
 
+    @Test fun batchPresetsOnlyAllowDeclaredPublicAccessAndRespectTheSelection() {
+        val declared = "http://api.example.org:8080"
+        val blocked = "http://blocked.example.org"
+        val audio = "http://audio.example.org"
+        val manifest = PluginManifest.parse(JSONObject("""
+            {"coda":1,"id":"music","version":"1.0.0","main":"main.js","name":"音乐",
+             "permissions":["net","storage","ui.web"],"hosts":["*", "media.example.org"],
+             "network":{"http":["api.example.org:8080","blocked.example.org"],"mediaHttp":["audio.example.org"]},
+             "sources":[{"id":"music","name":"音乐","requires":["auth@1","search@1","playback.audio@1"]}]}
+        """)).inspectEntry("""const test = "http://not-declared.example.org/path?token=secret";""")
+        val grants = PluginGrants(addresses = mapOf(blocked to AddressGrant.deny(blocked)))
+        val old = PluginRecord(manifest,"digest",null,"local",null,true,true,
+            mapOf("music" to SourceMode.Enabled),grants)
+        val first = ReviewDraft(packageReviewInfo(manifest,null,old,listOf(old),true))
+        val second = page("other")
+        second.selected = false
+        val pages = listOf(first,second)
+        val previous = second.read()
+        assertFalse(first.requestedSelected)
+        assertFalse(first.declaredSelected)
+        pages.filter { it.selected }.forEach { it.allowRequested() }
+        assertTrue(first.requestedSelected)
+        assertTrue(first.declaredSelected)
+        val approved = reviewedChoices(pages) { fail() }
+        assertEquals(setOf("music"), approved.keys)
+        assertEquals(previous,second.read())
+        val choice = approved.getValue("music").grants
+        assertEquals(setOf("media.example.org"),choice.hosts)
+        assertEquals(manifest.permissions, choice.permissions)
+        assertTrue(choice.loginPage && choice.dynamicMedia)
+        assertTrue("automatic" !in choice.deniedFeatures && "probe" !in choice.deniedFeatures)
+        assertEquals(setOf(declared,blocked,audio),choice.addresses.keys)
+        assertEquals(AddressGrant.deny(blocked),choice.addresses[blocked])
+        assertEquals(true,choice.addresses[declared]?.publicAccess)
+        assertNull(choice.addresses[declared]?.audio)
+        assertEquals(true,choice.addresses[audio]?.audio)
+        assertNull(choice.addresses[audio]?.publicAccess)
+        assertFalse(blocked in first.publicNetwork)
+        assertFalse(blocked in first.httpSuggestions)
+        first.setAllHttp(true)
+        val http = first.read().grants.addresses
+        assertEquals(AddressGrant.deny(blocked),http[blocked])
+        assertEquals(true,http["http://not-declared.example.org"]?.publicAccess)
+        assertEquals(true,http["http://not-declared.example.org"]?.audio)
+        assertTrue(http.keys.none { "secret" in it })
+        first.setAllHttp(false)
+        assertFalse(first.declaredSelected)
+        assertFalse(first.requestedSelected)
+        first.allowDeclaredNetwork()
+        assertTrue(first.requestedSelected)
+        first.disableOnlineChanges()
+        assertTrue(first.declaredSelected)
+        first.setPermission("net",false)
+        assertFalse(first.requestedSelected)
+        assertFalse(first.declaredSelected)
+        assertEquals(grants,old.grants)
+        second.allowRequested()
+        assertFalse(second.login || second.cdn)
+        assertTrue("upload" in second.read().grants.deniedFeatures)
+    }
+
     @Test fun reviewOffersOnlyPublicHttpOriginsAndKeepsPlaybackSeparate() {
         val manifest = PluginManifest.parse(JSONObject("""
             {"coda":1,"id":"review","version":"1.0.0","main":"main.js","name":"测试",

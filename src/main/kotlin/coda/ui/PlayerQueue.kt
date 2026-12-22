@@ -3,8 +3,6 @@
 // History switch and current item menu follow FeoEarth/CodaAndroid QueuePanel.kt.
 package coda.ui
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -204,7 +202,7 @@ private fun Session.QueueRow(p: Playback, i: Int, index: Int, range: IntRange, i
     val active = i == index
     val height = if (inline) 62.dp else 52.dp
     val dragging = drag.source == i
-    val shift = if (drag.source < 0) null else animateFloatAsState(drag.shift(i), tween(115))
+    val shift = if (drag.source < 0) null else detailProgress(drag.shift(i), 115)
     var focused by remember { mutableStateOf(false) }
     val hover = remember { MutableInteractionSource() }
     val over by hover.collectIsHoveredAsState()

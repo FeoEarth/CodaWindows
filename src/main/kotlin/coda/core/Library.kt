@@ -24,6 +24,7 @@ data class Download(
     val id: String, val song: Song, val status: DownloadStatus,
     val bytes: Long = 0, val total: Long = 0, val file: String? = null, val error: String? = null,
     val waitForUnmetered: Boolean = false, val quality: String = "",
+    val accessIssue: AccessIssue? = null,
 )
 data class CollectionState(
     val local: List<Song> = emptyList(), val favorites: List<Song> = emptyList(),

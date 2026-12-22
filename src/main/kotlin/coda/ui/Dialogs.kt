@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -29,14 +30,16 @@ import androidx.compose.ui.window.DialogProperties
 /** Includes nested prompts, e.g. a browser permission above the login sheet.
  * The window's preview handler must leave these keys to the modal layer. */
 internal object ModalGate {
-    private class Layer(val dismiss: State<() -> Unit>, val backdrop: Boolean)
+    private class Layer(val dismiss: State<() -> Unit>, val backdrop: State<Boolean>)
     private val sheets = mutableStateListOf<Layer>()
     val active get() = sheets.isNotEmpty()
-    val needsBackdrop get() = sheets.any { it.backdrop }
+    val needsBackdrop get() = sheets.any { it.backdrop.value }
     @Composable fun Enter(onDismiss: () -> Unit, backdrop: Boolean = false) {
         val dismiss = rememberUpdatedState(onDismiss)
-        DisposableEffect(backdrop) {
-            val layer = Layer(dismiss, backdrop)
+        // A quality change must not move an older sheet above a nested prompt.
+        val sampling = rememberUpdatedState(backdrop)
+        DisposableEffect(Unit) {
+            val layer = Layer(dismiss, sampling)
             sheets.add(layer)
             onDispose { sheets.remove(layer) }
         }
@@ -63,8 +66,7 @@ internal fun CodaSheet(onDismiss: () -> Unit, width: Dp = 480.dp, height: Dp = 6
         val radius = if (height == Dp.Unspecified && width <= 370.dp) 28.dp else 24.dp
         val frame = Modifier.padding(12.dp).widthIn(max = width).fillMaxWidth()
             .then(if (height == Dp.Unspecified) Modifier else Modifier.heightIn(max = height).fillMaxHeight())
-        Surface(frame.presentLayer().floatingPanel(radius, 22.dp),RoundedCornerShape(radius),
-            color = Color.Transparent,contentColor = colors.onSurface) {
+        FloatingPanel(frame.presentLayer(), radius, 22.dp) {
             Column(Modifier.fillMaxWidth().focusInput().onPreviewKeyEvent(ModalGate::handle), content = content)
         }
     }
@@ -106,14 +108,16 @@ internal class Notice(val message: String) {
 
 @Composable
 internal fun Session.CodaMessages(modifier: Modifier = Modifier) {
+    val motion = detailMotion
     AnimatedContent(notice,modifier,transitionSpec = {
-        (slideInVertically(tween(240)) { -it } + fadeIn(tween(180))) togetherWith
+        if (!motion) (EnterTransition.None togetherWith ExitTransition.None) using null
+        else (slideInVertically(tween(240)) { -it } + fadeIn(tween(180))) togetherWith
             (slideOutVertically(tween(160)) { -it } + fadeOut(tween(120))) using SizeTransform(clip = false)
     }, contentAlignment = Alignment.TopCenter) { current ->
         if (current != null) {
             val shape = RoundedCornerShape(20.dp)
             Box(Modifier.padding(horizontal = 16.dp).widthIn(max = 460.dp)
-                .shadow(6.dp,shape).background(if (blur) colors.surface.copy(.96f) else colors.surface)
+                .shadow(6.dp,shape).background(if (LocalGlassTier.current != GlassTier.Off) colors.surface.copy(.96f) else colors.surface)
                 .border(1.dp, colors.outlineVariant.copy(.75f), shape)
                 .semantics { liveRegion = LiveRegionMode.Polite }.padding(17.dp,10.dp)) {
                 Text(current.message,style = MaterialTheme.typography.bodyMedium,
@@ -127,20 +131,22 @@ internal fun Session.CodaMessages(modifier: Modifier = Modifier) {
 internal fun DialogButton(text: String, modifier: Modifier = Modifier, primary: Boolean = false,
                           enabled: Boolean = true, destructive: Boolean = false, onClick: () -> Unit) {
     val dark = colors.surface.luminance() < .4f
-    val fill by animateColorAsState(when {
+    val fill by detailColor(when {
         !enabled -> colors.onSurface.copy(.065f)
         destructive -> colors.error.copy(.12f)
         primary -> if (dark) colors.primary else colors.secondary
         else -> colors.onSurface.copy(if (dark) .12f else .075f)
-    },tween(130))
+    })
     val ink = when {
         !enabled -> colors.onSurface.copy(.48f)
         destructive -> colors.error
         primary -> colors.onPrimary
         else -> colors.onSurface
     }
-    val sheen = Brush.verticalGradient(listOf(Color.White.copy(if (primary) .12f else .055f), Color.Transparent))
-    Box(modifier.widthIn(min = 76.dp).height(34.dp).clip(CircleShape).background(fill)
+    val sheen = remember(primary) {
+        Brush.verticalGradient(listOf(Color.White.copy(if (primary) .12f else .055f), Color.Transparent))
+    }
+    Box(modifier.widthIn(min = 76.dp).height(34.dp).clip(CircleShape).drawBehind { drawRect(fill) }
         .then(if (enabled) Modifier.background(sheen).capsuleAction(onClick) else
             Modifier.semantics { role = Role.Button; disabled() }).padding(horizontal = 14.dp),Alignment.Center) {
         Line(text,size = 13,weight = if (primary) FontWeight.SemiBold else FontWeight.Medium,color = ink)

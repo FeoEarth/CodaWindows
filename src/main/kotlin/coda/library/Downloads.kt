@@ -36,6 +36,11 @@ private fun String.strongTag() = length in 2..4000 && first() == '"' && last() =
 
 internal fun Task.part() = Path.of(directory, ".coda-${job.id}.part")
 internal fun Task.tag() = Path.of(directory, ".coda-${job.id}.etag")
+// The user can remove a disk while the resolver or the network is busy.
+internal fun Task.verifyDirectory(storage: StoragePaths?) {
+    if (storageId != null && storage?.offline(storageId) != Path.of(directory)) throw OfflineStorageUnavailable()
+}
+
 internal fun Task.cleanup() {
     Files.deleteIfExists(part())
     Files.deleteIfExists(tag())
@@ -51,9 +56,10 @@ internal fun Task.target(extension: String): Path {
 internal suspend fun Task.transfer(
     resolver: Resolver,
     publish: (suspend (Stream, String?) -> Unit)? = null,
+    storage: StoragePaths? = null,
     progress: suspend (Long, Long) -> Unit,
 ): Stream {
-    Files.createDirectories(Path.of(directory))
+    if (storageId == null) Files.createDirectories(Path.of(directory)) else verifyDirectory(storage)
     val part = part()
     val tag = tag()
     val resume = Files.isRegularFile(part, LinkOption.NOFOLLOW_LINKS) && Files.isRegularFile(tag, LinkOption.NOFOLLOW_LINKS)
@@ -107,6 +113,7 @@ internal suspend fun Task.transfer(
                 require(total in 0..MAX_BYTES)
                 // progress() suspends. Another download can run on the same thread.
                 val md = if (publish != null && offset == 0L) MessageDigest.getInstance("SHA-256") else null
+                verifyDirectory(storage)
                 FileChannel.open(part, LinkOption.NOFOLLOW_LINKS, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { output ->
                     if (offset == 0L) output.truncate(0) else require(output.size() == offset)
                     output.position(offset)
@@ -134,9 +141,11 @@ internal suspend fun Task.transfer(
                     require(done > 0 && (total == 0L || done == total))
                     output.force(true)
                 }
+                verifyDirectory(storage)
                 try {
                     requireClearDownload(part.toFile())
                 } catch (failure: Exception) {
+                    verifyDirectory(storage)
                     cleanup()
                     throw failure
                 }

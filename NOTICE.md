@@ -4,6 +4,9 @@ Copyright © 2026 FeoEarth 及 Coda Windows 贡献者。应用按 [GNU Affero Ge
 
 ## 来源与修改
 
+- 液态玻璃的材质、光学参数和分级参考 [FeoEarth/CodaAndroid](https://github.com/FeoEarth/CodaAndroid) 的 `GlassMaterial`、`GlassPreferences` 和 `GlassPerformance`（FeoEarth 及贡献者，AGPL-3.0-or-later）。Windows 使用独立的桌面采样、交互和负载控制实现。
+- 插件批量审核、权限选择和地址过滤参考 [FeoEarth/CodaAndroid](https://github.com/FeoEarth/CodaAndroid) 的 `PluginBatch`、`PluginBatchUi`、`PluginInstallPolicy` 和 `NetworkTargets`（FeoEarth 及贡献者，AGPL-3.0-or-later）。Windows 另行实现了多脚本审核、已安装项目的批量编辑和 HTTP 清单确认。
+
 - 平台图标、品牌别名和图像读取规则移植自 [FeoEarth/CodaAndroid](https://github.com/FeoEarth/CodaAndroid) 的 `PlatformPresets`、`PlatformGlyph`、`PlatformMarks`、`PlatformStyle` 和 `PlatformMarkImage`（FeoEarth 及贡献者，AGPL-3.0-or-later）。Windows 使用 Compose Desktop 与 Skia 渲染，并按本地插件包版本隔离图片。
 
 - 运行日志、限时诊断和导出设计参考了 [FeoEarth/CodaAndroid 的诊断实现](https://github.com/FeoEarth/CodaAndroid)和 [Wow-CaiCai/Coda v0.1.7 的 RunLog](https://github.com/Wow-CaiCai/Coda/blob/1e8deb626ff2b2d270bd967a2a9e1c8f674b8c4c/Sources/Coda/Core/Storage/RunLog.swift)。沿用 AGPL-3.0-or-later，针对 Windows 重写持久化、界面和播放链路采样。
@@ -20,7 +23,7 @@ Copyright © 2026 FeoEarth 及 Coda Windows 贡献者。应用按 [GNU Affero Ge
 
 [Windows 依赖表](licenses/dependencies/JVM.md) 列出 Maven 坐标、版本、原始制品与 SHA-256。附 [Apache-2.0 全文](licenses/dependencies/Apache-2.0.txt)。以下说明补充各制品的通知文件及原生资源。
 
-- Kotlin、Kotlinx、Compose Multiplatform、Skiko、JBR API 及注解来自 JetBrains 与各项目贡献者。AndroidX、Material 及图标来自 Android Open Source Project 和 Google。毛玻璃效果使用 Christopher Banes 及贡献者的 [Haze 1.7.3](licenses/Haze-LICENSE.txt)。以上 JVM 组件为 Apache-2.0。核心和扩展图标 JAR 保留被引用的类和元数据。部分 JAR 调整了压缩方式，类文件内容保持不变。
+- Kotlin、Kotlinx、Compose Multiplatform、Skiko、JBR API 及注解来自 JetBrains 与各项目贡献者。AndroidX、Material 及图标来自 Android Open Source Project 和 Google。液态玻璃使用 Copyright 2025 Kyant 及贡献者的 [Backdrop 2.0.2](https://github.com/Kyant0/AndroidLiquidGlass) 和 [Shapes 1.2.1](https://github.com/Kyant0/Shapes)。毛玻璃效果使用 Christopher Banes 及贡献者的 [Haze 1.7.3](licenses/Haze-LICENSE.txt)。以上 JVM 组件为 Apache-2.0。核心和扩展图标 JAR 保留被引用的类和元数据。部分 JAR 调整了压缩方式，类文件内容保持不变。
 - Skiko 0.156.1 的 [NOTICE](licenses/dependencies/Skiko-NOTICE.txt) 与 [Skia 版权及 BSD 许可](licenses/dependencies/Skia-LICENSE)。[Skia m156 的依赖清单](https://github.com/JetBrains/skia/blob/6416302ae5/DEPS) 中图像、字体、压缩与 Unicode 数据的相关许可见 `licenses/dependencies/skia/`。This software is based in part on the work of the Independent JPEG Group. Portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved.
 - Square 与 Lysine 项目的 OkHttp、Okio 为 Apache-2.0。OkHttp 中的 Public Suffix List 使用 [MPL-2.0](licenses/dependencies/MPL-2.0.txt)，原始数据见 [OkHttp 5.5.1 对应源码](https://github.com/lysine-dev/okhttp/blob/parent-5.5.1/okhttp/src/jvmTest/resources/okhttp3/internal/publicsuffix/public_suffix_list.dat)。Apache HttpComponents Core 见 [LICENSE](licenses/HttpCore-LICENSE) 与 [NOTICE](licenses/HttpCore-NOTICE)。ZXing Core 使用 Apache-2.0，附 [NOTICE](licenses/dependencies/ZXing-NOTICE)。
 - JNA 的原生桥只保留 Windows x64。JNA 与 JNA Platform 采用 Apache-2.0 授权选项，附 [libffi 许可](licenses/dependencies/libffi-LICENSE)。JSON-java 20261213 的 [公共领域声明](licenses/dependencies/JSON-java-LICENSE)。Bouncy Castle 1.87 使用 [The Legion of the Bouncy Castle Inc. 许可](licenses/BouncyCastle-LICENSE)。bc-ed25519-1.87.jar 由本项目从经校验的原始制品中提取轻量 Ed25519 验签类和所需依赖。保留原始类字节，未分发 JCA Provider、注册描述或其签名，发行文件由本项目记录摘要。

@@ -1,6 +1,6 @@
 # Windows 运行时依赖
 
-本清单包括 60 个外部 JAR。下表按 JVM 发布制品列出坐标、主许可证和原始文件摘要。使用 JNA 的 Apache-2.0 授权选项。原始制品按 SHA-256 固定。单独许可另见根目录 NOTICE.md。单独运行的 JRE、FFmpeg、原生库和安装外壳另列。核心和扩展图标、JNA 原生库及 Bouncy Castle 轻量验签类按用途筛选。部分 UI 类交给外层归档压缩。发行副本中，变更的制品同时列明下载来源、原始和发行摘要。
+本清单包括 62 个外部 JAR。下表按 JVM 发布制品列出坐标、主许可证和原始文件摘要。使用 JNA 的 Apache-2.0 授权选项。原始制品按 SHA-256 固定。单独许可另见根目录 NOTICE.md。单独运行的 JRE、FFmpeg、原生库和安装外壳另列。核心和扩展图标、JNA 原生库及 Bouncy Castle 轻量验签类按用途筛选。部分 UI 类交给外层归档压缩。发行副本中，变更的制品同时列明下载来源、原始和发行摘要。
 
 | 组件和制品地址 | 主许可 | SHA-256 |
 |---|---|---|
@@ -26,6 +26,8 @@
 | [com.squareup.okhttp3:okhttp-jvm:5.5.1](https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp-jvm/5.5.1/okhttp-jvm-5.5.1.jar) | Apache-2.0 | `4039527bd1f2e40b66e20b0e52c689cf56074b938ea02678141495f5160f1047` |
 | [com.squareup.okio:okio-jvm:3.18.2](https://repo.maven.apache.org/maven2/com/squareup/okio/okio-jvm/3.18.2/okio-jvm-3.18.2.jar) | Apache-2.0 | `681fed549d1d2c63710f42c9eab433d642c71af778babd67035c50f8c425aaff` |
 | [dev.chrisbanes.haze:haze-jvm:1.7.3](https://repo.maven.apache.org/maven2/dev/chrisbanes/haze/haze-jvm/1.7.3/haze-jvm-1.7.3.jar)（本地文件 `haze-jvm.jar`） | Apache-2.0 | `e3b7c6402f0f4a6947a7556335b589d081f4ca47df77f0f8273715d9dc4e1a5f` |
+| [io.github.kyant0:backdrop-desktop:2.0.2](https://repo.maven.apache.org/maven2/io/github/kyant0/backdrop-desktop/2.0.2/backdrop-desktop-2.0.2.jar)（本地文件 `backdrop-desktop.jar`） | Apache-2.0 | `c82768edd31a7215c5f1c6e996b03f2f80278eefd6489301313ed57335b5fc87` |
+| [io.github.kyant0:shapes-desktop:1.2.1](https://repo.maven.apache.org/maven2/io/github/kyant0/shapes-desktop/1.2.1/shapes-desktop-1.2.1.jar)（本地文件 `shapes-desktop.jar`） | Apache-2.0 | `167a6a13a3e6a5593dec05ab7c66accec516dce189ead3f974837cda7dfa672b` |
 | [net.java.dev.jna:jna-platform:5.19.1](https://repo.maven.apache.org/maven2/net/java/dev/jna/jna-platform/5.19.1/jna-platform-5.19.1.jar) | Apache-2.0 | `3b3864f5b449e9c3c24b16861524b622b086563f44e0cd8384c8efc5a6052f82` |
 | [net.java.dev.jna:jna:5.19.1](https://repo.maven.apache.org/maven2/net/java/dev/jna/jna/5.19.1/jna-5.19.1.jar) | Apache-2.0 | `4fb141dd8ef6b0585ffceea4bc49602fbc6312fa977e2c488794ea3e6aafecae` |
 | [org.apache.httpcomponents.core5:httpcore5:5.5.1](https://repo.maven.apache.org/maven2/org/apache/httpcomponents/core5/httpcore5/5.5.1/httpcore5-5.5.1.jar) | Apache-2.0 | `daffd4ebfd5833b9c902b68b4ed685e54696d7666c1780a838e565feaaadd30e` |
@@ -61,6 +63,6 @@
 | [org.jetbrains.runtime:jbr-api:1.9.0](https://repo.maven.apache.org/maven2/org/jetbrains/runtime/jbr-api/1.9.0/jbr-api-1.9.0.jar) | Apache-2.0 | `7e37284e33b5b304ee6174dcaa92db949b257cc4c8991ca865e7daf5113d8279` |
 | [org.jetbrains.skiko:skiko-awt-runtime-windows-x64:0.156.1](https://repo.maven.apache.org/maven2/org/jetbrains/skiko/skiko-awt-runtime-windows-x64/0.156.1/skiko-awt-runtime-windows-x64-0.156.1.jar) | Apache-2.0 | `ee603f10737bad9bd373418b60b34f649ef1a3d36b013915220f872b1c1c37ef` |
 | [org.jetbrains.skiko:skiko-awt:0.156.1](https://repo.maven.apache.org/maven2/org/jetbrains/skiko/skiko-awt/0.156.1/skiko-awt-0.156.1.jar) | Apache-2.0 | `7a86a4b649127c944a0e3117b9115f5ff256162b84a768019665bbac1aa38322` |
-| [org.jetbrains:annotations:23.0.0](https://repo.maven.apache.org/maven2/org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar) | Apache-2.0 | `7b0f19724082cbfcbc66e5abea2b9bc92cf08a1ea11e191933ed43801eb3cd05` |
+| [org.jetbrains:annotations:26.1.0](https://repo.maven.apache.org/maven2/org/jetbrains/annotations/26.1.0/annotations-26.1.0.jar) | Apache-2.0 | `ebc7aec252ed0c7d2d04c039d7f00e69f7b86b1f493c741d67b3ef31b986b054` |
 | [org.json:json:20261213](https://repo.maven.apache.org/maven2/org/json/json/20261213/json-20261213.jar) | Public Domain | `a7c05b8479650a14f0cd84efc117682b942d911306960c078f4c4d2cfec31a5c` |
 | [org.jspecify:jspecify:1.0.0](https://repo.maven.apache.org/maven2/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar) | Apache-2.0 | `1fad6e6be7557781e4d33729d49ae1cdc8fdda6fe477bb0cc68ce351eafdfbab` |

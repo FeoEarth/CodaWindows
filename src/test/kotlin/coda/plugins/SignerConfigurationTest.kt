@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package coda.plugins
 
+import coda.core.AccessIssue
+import coda.online.signingIssue
+
 import org.json.JSONArray
 import org.json.JSONObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -42,18 +45,26 @@ class SignerConfigurationTest {
             assertTrue(pluginProblem(failure).contains(action))
         }
         checkDenied(original,false,"signer-config","签名服务")
+        assertEquals(AccessIssue.Signer,original.signingIssue(spec.source,null))
+        assertNull(original.signingIssue("other",null))
         val saved = original.reviewService(spec,"https://service.example.org/sign",null,false,false,emptySet())
         val configured = original.copy(services = mapOf(spec.id to saved))
         checkDenied(configured,false,"signer-permission","允许游客请求")
+        assertEquals(AccessIssue.SignerGuest,configured.signingIssue(spec.source,null))
         val guest = configured.reviewService(spec,saved.endpoint,null,false,true,emptySet())
         val loggedIn = configured.copy(services = mapOf(spec.id to guest),
             logins = listOf(PluginLogin(spec.source,"user","name",null,PluginSecret("fixture"))),
             selected = mapOf(spec.source to "user"))
         assertSame(guest,access(loggedIn).service(spec,false))
+        assertNull(loggedIn.signingIssue(spec.source,null))
+        assertEquals(AccessIssue.SignerAccount,loggedIn.signingIssue(spec.source,"user"))
         checkDenied(loggedIn,true,"signer-account","当前账号")
         val selected = loggedIn.reviewService(spec,saved.endpoint,null,false,false,setOf("user"))
         val granted = loggedIn.copy(services = mapOf(spec.id to selected))
         assertSame(selected,access(granted).service(spec,true))
+        assertNull(granted.signingIssue(spec.source,"user"))
+        assertEquals(AccessIssue.SignerAccount,granted.signingIssue(spec.source,"other"))
+        assertEquals(AccessIssue.Signer,granted.copy(digest = "changed").signingIssue(spec.source,"user"))
         checkDenied(granted,false,"signer-permission","允许游客请求")
     }
 

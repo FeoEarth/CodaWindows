@@ -175,6 +175,33 @@ class DownloadCoordinatorTest {
             }
         }
 
+    @Test fun deniedDownloadsKeepOnlyTheRecoveryCategoryAndClearItOnRetry() =
+        runBlocking<Unit> {
+            withTimeout(8000) {
+                DesktopLibrary(root,root) { _,_,_ ->
+                    throw coda.plugins.PluginFailure("signer-permission","private URL or cookie")
+                }.use { library ->
+                    library.download(first)
+                    while (library.state.value.downloads.firstOrNull()?.status != coda.core.DownloadStatus.FAILED) delay(10)
+                    val job = library.state.value.downloads.single()
+                    assertEquals(coda.core.AccessIssue.SignerGuest, job.accessIssue)
+                    assertEquals(job.accessIssue?.label,job.error)
+                }
+                assertFalse(Files.readString(root.resolve("catalog.json")).contains("private URL"))
+                val start = CompletableDeferred<Unit>()
+                DesktopLibrary(root,root) { _,_,_ ->
+                    start.complete(Unit)
+                    awaitCancellation()
+                }.use { library ->
+                    val task = library.state.value.downloads.single()
+                    assertEquals(coda.core.AccessIssue.SignerGuest,task.accessIssue)
+                    library.retryDownload(task.id)
+                    start.await()
+                    assertEquals(null,library.state.value.downloads.single().accessIssue)
+                }
+            }
+        }
+
     @Test fun reopeningRestartsInterruptedTransferAndKeepsPausedJob() =
         runBlocking<Unit> {
             withTimeout(8000) {

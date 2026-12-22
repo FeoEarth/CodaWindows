@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.unit.*
 import coda.core.*
+import coda.accessHelp
 import coda.core.Page as ResultPage
 import coda.online.CatalogCursors
 import coda.online.sections
@@ -29,7 +30,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 
 @Composable
 internal fun Session.SigningServiceLink(source: Source) {
-    if (source.serviceRevision != null) {
+    if (source.signingIssue != null) {
+        Pill("签名授权", R.VerifiedUser) { accessGuide = AccessHelp(source.signingIssue,source.id) }
+    } else if (source.serviceRevision != null) {
         Pill("服务配置") { go(Page.PluginDetail, source.pluginId) }
     }
 }
@@ -690,13 +693,18 @@ internal fun requestRecovery(error: Throwable): RequestRecovery? = when (error) 
 
 @Composable
 internal fun Session.RecoveryAction(request: Request, source: Source? = null) {
+    val issue = request.accessIssue
+    if (source != null && issue != null && issue != AccessIssue.SignIn) {
+        AccessLink(AccessHelp(issue,source.id))
+        return
+    }
     when (request.recovery) {
         RequestRecovery.Login -> Pill(if (source?.canSignIn() == true) "登录账号" else "管理账号") {
             go(Page.Account, source?.id.orEmpty())
         }
         RequestRecovery.Network -> Pill("网络设置") { go(Page.Network) }
         RequestRecovery.Permission -> Pill("检查权限") {
-            if (source == null || source.pluginId.isBlank()) go(Page.Plugins) else go(Page.PluginDetail, source.pluginId)
+            if (source == null || source.pluginId.isBlank()) go(Page.Plugins) else accessGuide = AccessHelp(AccessIssue.Plugin,source.id)
         }
         null -> if (source != null) SigningServiceLink(source)
     }
@@ -708,6 +716,7 @@ internal class Request {
     var loading by mutableStateOf(true)
     var error by mutableStateOf<String?>(null)
     var recovery by mutableStateOf<RequestRecovery?>(null)
+    var accessIssue by mutableStateOf<AccessIssue?>(null)
     var round by mutableIntStateOf(0)
     var contentRevision by mutableIntStateOf(0)
         private set
@@ -733,6 +742,7 @@ internal class Request {
         advanced = false
         error = null
         recovery = null
+        accessIssue = null
         more()
     }
 
@@ -767,11 +777,13 @@ internal fun request(route: Route? = null, identity: Any = Unit, fetch: suspend 
         if (!result.loading) return@LaunchedEffect
         result.error = null
         result.recovery = null
+        result.accessIssue = null
         try {
             result.loadPage(fetch)
         } catch (e: Exception) {
             ensureActive()
             result.recovery = requestRecovery(e)
+            result.accessIssue = e.accessHelp("")?.issue
             result.error = safeError(e)
         } finally { if (isActive) result.loading = false }
     }

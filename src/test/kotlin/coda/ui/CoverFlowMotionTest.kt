@@ -7,6 +7,18 @@ import kotlin.math.abs
 import kotlin.test.*
 
 class CoverFlowMotionTest {
+    @Test fun reducedMotionFollowsDragThenSettlesWithoutAFrameClock() = runBlocking {
+        val motion = CoverFlowMotion(2)
+        motion.drag(3.25f)
+        motion.settle(3, animate = false)
+        assertEquals(3.25f, motion.position)
+        motion.finish(2.5f)
+        motion.settle(3, animate = false)
+        assertEquals(3f, motion.position)
+        motion.settle(5, animate = false)
+        assertEquals(5f, motion.position)
+    }
+
     @Test fun depthChangesOnlyAtCrossingsAndMatchesContinuousDrawOrder() {
         val indices = (0..12).toList()
         val frames = (-128..1664).map { it / 128f }

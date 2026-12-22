@@ -747,6 +747,9 @@ private fun Session.DownloadRow(items: List<Download>, index: Int, chosen: Downl
                 size = 12, color = if (d.status == DownloadStatus.FAILED) colors.error else colors.onSurfaceVariant)
             if (running && total > 0) LinearProgressIndicator({ amount.toFloat() / total }, Modifier.fillMaxWidth())
         }
+        if (d.status == DownloadStatus.FAILED && d.accessIssue != null) {
+            Glyph(R.VerifiedUser, "权限引导") { accessGuide = AccessHelp(d.accessIssue,d.song.sourceId) }
+        }
         if (finished) {
             Glyph(R.PlayArrow, "播放") { player.playDownloads(listOf(d)) }
             Glyph(R.FolderOpen, "打开所在目录", enabled = d.file != null) {

@@ -26,6 +26,29 @@ class DownloadTransferTest {
         root.toFile().deleteRecursively()
     }
 
+    @Test fun diskReplacedWhileResolvingCannotReceiveTheDownloadOrLoseFiles() = runBlocking<Unit> {
+        val data = Files.createDirectory(root.resolve("profile"))
+        val parent = Files.createDirectory(root.resolve("drive"))
+        StoragePaths(data).select(setOf(StorageArea.Offline),parent)
+        val paths = StoragePaths(data)
+        val dir = paths.current(StorageArea.Offline)
+        val job = task("swap").copy(directory = dir.toString(), storageId = paths.offlineId)
+        server.createContext("/swap") { exchange ->
+            exchange.sendResponseHeaders(200, 8)
+            exchange.responseBody.use { it.write(ByteArray(8)) }
+        }
+        server.start()
+        val swap = Resolver { song,selection,refresh ->
+            Files.move(dir,root.resolve("parked"))
+            Files.createDirectory(dir)
+            Files.writeString(job.part(),"keep")
+            resolver.resolve(song,selection,refresh)
+        }
+        assertFailsWith<OfflineStorageUnavailable> { job.transfer(swap,storage = paths) { _,_ -> } }
+        assertEquals("keep",Files.readString(job.part()))
+        assertFalse(Files.exists(job.tag()))
+    }
+
     @Test fun interleavedTransfersDoNotShareFileVerificationState() = runBlocking<Unit> {
         val payloads = mapOf("one" to ByteArray(160_000) { it.toByte() }, "two" to ByteArray(42_000) { 9 })
         for ((id, data) in payloads) server.createContext("/$id") { exchange ->

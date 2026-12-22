@@ -10,18 +10,19 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.1/Coda-0.1.1-windows-x64-installer.exe">下载 0.1.1 安装版</a></strong>
-  · <a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.1/Coda-0.1.1-windows-x64.zip">免安装 ZIP</a>
+  <strong><a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.2/Coda-0.1.2-windows-x64-installer.exe">下载 0.1.2 安装版</a></strong>
+  · <a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.2/Coda-0.1.2-windows-x64.zip">免安装 ZIP</a>
   · <a href="https://github.com/FeoEarth/CodaWindows/releases/latest">最新版本</a>
   · <a href="PRIVACY.md">隐私说明</a>
   · <a href="https://github.com/FeoEarth/CodaWindows/issues">反馈问题</a>
 </p>
 
-## 0.1.1 更新
+## 0.1.2 更新
 
-- LX 自动选源默认开启双路错峰竞速。第一路等待 1.5 秒仍未完成时，可启动第二路。并发请求可能额外消耗额度，可在「设置 → 播放与网络 → 播放」中关闭。
-- 查找音源超时且没有拿到可播放的版本时，保留当前曲目，方便重试。
-- 原平台插件停用或卸载后，已保存的公开歌曲仍可在获授权的其他曲库中匹配。详见[插件与 LX 音源](docs/plugins.md)。
+- **批量授权插件与 LX 音源**　一次导入多个文件或链接，在同一张清单中统一设置，也能逐项调整。已有项目可在「插件」或「自定义音源」中点[批量授权](docs/plugins.md#批量授权)。需要明文 HTTP 时，核对地址后可一次允许各自列出的地址。
+- **简化首次配置**　在[导入默认项](docs/plugins.md#导入默认项)里选择常用权限。新项目会预选符合条件的 HTTPS 访问、音频和交互登录选项，确认后生效。登录、播放、跨平台匹配或下载受阻时，点[权限引导](docs/plugins.md#权限引导)检查对应设置。
+- **自选缓存与离线音乐目录**　在「设置 → 存储空间 → [存储位置](docs/library.md#存储与清理)」统一或分别设置播放、歌词和封面缓存，也能单独指定离线音乐目录。完全退出再打开后生效。旧文件和已有下载任务保留在原处。
+- **液态玻璃与动画**　在「设置 → 外观与性能」中选择[玻璃画质与动效](docs/ui.md#液态玻璃与动效)，分别控制透明度、边缘色散、交互动效和播放页动态背景。自动模式会根据显示缩放和窗口大小调整画质。
 
 ## 安装与升级
 
@@ -32,10 +33,10 @@
 | 安装版 | 运行安装程序，选择安装位置和快捷方式 | 从托盘退出后运行新安装包，或在应用内更新 |
 | 免安装版 | 将 ZIP 完整解压到新文件夹，打开 `Coda.exe` | 退出后解压到另一个空文件夹，确认可用后再清理旧目录 |
 
-两版共用当前 Windows 用户的音乐库和设置。升级前建议备份重要数据。**当前安装包未使用 Authenticode 签名**，Windows 可能显示“未知发布者”。请从本仓库下载，用 PowerShell 对照 [SHA256SUMS](https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.1/SHA256SUMS) 核对对应文件的 SHA-256。
+两版共用当前 Windows 用户的音乐库和设置。升级前建议备份重要数据。**当前安装包未使用 Authenticode 签名**，Windows 可能显示“未知发布者”。请从本仓库下载，用 PowerShell 对照 [SHA256SUMS](https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.2/SHA256SUMS) 核对对应文件的 SHA-256。
 
 ```powershell
-Get-FileHash .\Coda-0.1.1-windows-x64-installer.exe -Algorithm SHA256
+Get-FileHash .\Coda-0.1.2-windows-x64-installer.exe -Algorithm SHA256
 ```
 
 ## 快速上手
@@ -53,6 +54,7 @@ Get-FileHash .\Coda-0.1.1-windows-x64-installer.exe -Algorithm SHA256
 | --- | --- |
 | 音乐库 | 扫描本地目录，按专辑或歌手浏览，管理收藏、歌单、下载与播放历史 |
 | 跨平台搜索 | 按来源筛选结果，比较同一录音的多个版本，切换音源与音质 |
+| 音源匹配 | 原平台插件停用后，仍可用其他获授权的曲库查找同一录音。LX 自动选源支持双路错峰竞速，可在播放设置中关闭以减少额度消耗 |
 | 音频输出 | 使用 WASAPI 标准、高品质独占或纯净直通模式，按设备情况调节缓冲 |
 | 连续播放 | 调整队列顺序，使用淡入淡出、AutoMix 智能混音和定时停止 |
 | 歌词与桌面 | 查看逐字歌词、翻译和罗马音，使用迷你播放器、桌面歌词、系统媒体键和托盘菜单 |
@@ -63,6 +65,10 @@ Get-FileHash .\Coda-0.1.1-windows-x64-installer.exe -Algorithm SHA256
 ### 为什么只有本地音乐？
 
 应用不附带曲库或第三方平台插件。请先按[首次使用指南](docs/quickstart.md)安装并启用插件。已登录但看不到歌单时，在左上角确认对应账号已参与显示。
+
+### 用汽水音源播放 QQ 音乐或网易云的歌，为什么找不到版本？
+
+要在线查找汽水版本，请为汽水插件打开「搜索」和「自动跨源匹配」，再检查 LX 音源的联网和自动匹配权限。原平台插件可以保持停用。如果提示签名服务未授权，请核对地址，分别确认[游客或当前账号的授权](docs/plugins.md#汽水音乐的签名服务)。
 
 ### 如何检查更新？
 

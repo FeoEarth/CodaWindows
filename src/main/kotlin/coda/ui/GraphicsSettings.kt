@@ -68,6 +68,7 @@ internal fun Properties.configureBackend(choice: RenderMode, windows: Boolean, e
 }
 
 internal class PlayerGraphicsSettings(private val prefs: Preferences) {
+    val glass = GlassOptions(prefs)
     val initial = RenderMode.read(prefs)
     var selected by mutableStateOf(initial)
         private set
@@ -134,8 +135,34 @@ private fun Session.IdleSettings() {
 internal fun Session.PlayerGraphics() {
     val options = graphics
     var advanced by remember { mutableStateOf(false) }
-    Toggle("动态背景与毛玻璃效果", blur) { blur = it; prefs.putBoolean("ui.blur", it) }
-    if (blur) {
+    val glass = options.glass
+    Bar {
+        Line("液态玻璃", Modifier.weight(1f))
+        Choices(glass.mode.label, GlassMode.entries.map { mode -> mode.label to { glass.select(mode) } })
+    }
+    if (glass.mode != GlassMode.Off) {
+        PreferenceNote(when {
+            highContrast -> "系统高对比度已开启，当前使用纯色。"
+            LocalGlassTier.current == GlassTier.Still -> "当前已暂停背景采样，以降低绘制负载。"
+            glass.shaderFailed -> "当前图形接口无法绘制折射，本次运行已改用毛玻璃。"
+            !options.accelerated -> "软件渲染使用毛玻璃，滚动时暂停模糊。"
+            glass.mode == GlassMode.Auto && LocalGlassTier.current == GlassTier.Reduced ->
+                "当前窗口较大或缩放较高，已自动使用节能折射，暂停景深与色散。"
+            glass.mode == GlassMode.Auto -> "当前使用高画质折射。窗口较大时自动节能，播放负载过高时暂停采样。"
+            glass.mode == GlassMode.Full -> "启用曲面折射、景深和色彩增强。播放负载过高时暂停采样。"
+            glass.mode == GlassMode.Reduced -> "降低玻璃背景的取样分辨率，关闭景深与色散。文字和图标保持清晰。"
+            else -> "保留背景模糊，不使用折射。"
+        })
+        Toggle("减少透明度", glass.reduceTransparency, onChange = glass::reduce)
+        if (glass.mode == GlassMode.Full || glass.mode == GlassMode.Auto)
+            Toggle("边缘色散", glass.dispersion, enabled = LocalGlassTier.current == GlassTier.Full,
+                onChange = glass::dispersion)
+    }
+    Toggle("交互动效", glass.motion, onChange = glass::motion)
+    PreferenceNote(if (clientAnimations && !highContrast) "控制导航滑块、按压反馈、页面和弹窗过渡。"
+        else "已按 Windows 辅助功能设置减少动效。")
+    Toggle("播放页动态背景", glass.playerBackground, onChange = glass::playerBackground)
+    if (glass.playerBackground) {
         Bar {
             Line("播放页背景画质", Modifier.weight(1f))
             Choices(options.quality.label, FluidQuality.entries.map { mode -> mode.label to { options.select(mode) } })

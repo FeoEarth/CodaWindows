@@ -4,7 +4,6 @@ package coda.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
@@ -64,7 +63,7 @@ internal fun Session.AccountSwitcher(inlineLabel: String? = null, iconOnly: Bool
     var open by remember(selection) { mutableStateOf(false) }
     var switching by remember(selection) { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    val angle by animateFloatAsState(if (open) 180f else 0f, tween(160))
+    val angle by detailProgress(if (open) 180f else 0f, 160)
     Box {
         if (inlineLabel != null) {
             Row(Modifier.focusRequester(focus).clip(small)
@@ -81,7 +80,7 @@ internal fun Session.AccountSwitcher(inlineLabel: String? = null, iconOnly: Bool
                 Image(appIconPainter(),null,Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)))
                 if (!iconOnly) Line(state.switcherLabel(count),weight = FontWeight.SemiBold)
                 if (switching) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
-                else Icon(R.ExpandMore,"切换参与聚合的平台",Modifier.size(15.dp).rotate(angle),colors.onSurfaceVariant)
+                else Icon(R.ExpandMore,"切换参与聚合的平台",Modifier.size(15.dp).graphicsLayer { rotationZ = angle },colors.onSurfaceVariant)
             }
         }
         if (!open) return@Box
@@ -152,7 +151,7 @@ internal fun Session.AccountOption(entry: AccountCard, state: PlatformState, act
     val palette = remember(brand?.palette, source.id, active) {
         accountCardColors(source.id, brand?.palette.orEmpty(), active)
     }
-    val scale by animateFloatAsState(when {
+    val scale by if (!detailMotion) rememberUpdatedState(1f) else animateFloatAsState(when {
         pressed -> .98f
         hover -> 1.015f
         else -> 1f

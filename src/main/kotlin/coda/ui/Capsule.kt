@@ -2,8 +2,6 @@
 // Adapted from Wow-CaiCai/Coda v0.1.7 PlayerBar.swift and NowPlayingSplitGeometry.swift.
 package coda.ui
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.onFocusChanged
@@ -214,8 +212,10 @@ internal fun PlayerRail(
         }
     }
     val highlighted = hover || focused || dragging
-    val rail by animateFloatAsState(if (capsule && highlighted) 4f else thickness, tween(150))
-    val radius by animateFloatAsState(if (dragging) 6.5f else 5.5f, tween(120))
+    val rail by detailProgress(if (capsule && highlighted) 4f else thickness, 150)
+    val pull by detailProgress(if (dragging && detailMotion) 1f else 0f, if (dragging) 85 else 160)
+    val lens = if (enabled && highlighted && LocalGlassTier.current != GlassTier.Off &&
+        LocalInputSession.current?.graphics?.glass?.reduceTransparency != true) remember { RailLens() } else null
     val currentFraction = rememberUpdatedState(fraction)
     val announced by remember {
         derivedStateOf {
@@ -243,11 +243,14 @@ internal fun PlayerRail(
         segment(length, tint.copy(alpha = if (!enabled) .06f else if (capsule) .14f else if (immersive) .25f else .2f))
         val filled = position * length
         if (filled > 0f) segment(filled, tint.copy(alpha = if (immersive || highlighted) 1f else .77f))
-        if (enabled && highlighted && (!capsule || focused)) {
+        if (enabled && highlighted && (!capsule || focused || dragging && lens != null)) {
             val point = if (vertical) Offset(center.x, length - filled) else Offset(filled, center.y)
-            val r = if (capsule) 4.dp.toPx() else radius.dp.toPx()
-            drawCircle(Color.Black.copy(.2f), r + .7.dp.toPx(), point + Offset(0f, 1.dp.toPx()))
-            drawCircle(if (capsule) tint else Color.White, r, point)
+            val r = if (capsule) 4.dp.toPx() else (5.5f + pull).dp.toPx()
+            if (lens != null) lens.draw(this, point, r, pull, vertical)
+            else {
+                drawCircle(Color.Black.copy(.2f), r + .7.dp.toPx(), point + Offset(0f, 1.dp.toPx()))
+                drawCircle(if (capsule) tint else Color.White, r, point)
+            }
         }
     }
 }

@@ -567,6 +567,10 @@ public final class CatalogWindowAudit {
         change(s -> frame.setBounds(75, 54, 560, 685));
         waitFor("compact storage", Session::getCompactWindow);
         capture("storage-compact");
+        click(427, 141);
+        waitFor("storage shortcut reaches the location controls", s ->
+            s.getRoute().getScroll().getFirstVisibleItemIndex() == 1);
+        capture("storage-locations");
         Point center = WindowAudit.edt(() -> {
             Point p = frame.getLocationOnScreen();
             p.translate(frame.getWidth() / 2, frame.getHeight() / 2);

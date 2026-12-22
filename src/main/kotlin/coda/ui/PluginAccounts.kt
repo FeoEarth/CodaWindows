@@ -16,6 +16,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.unit.*
 import coda.core.*
+import coda.accessHelp
 import coda.plugins.PluginFailure
 import coda.plugins.loginRateLimited
 import kotlinx.coroutines.*
@@ -102,8 +103,10 @@ private fun Session.Login(source: Source, state: PlatformState, index: Int, last
         source.problem?.let { Text(it, color = colors.error) }
         if (source.serviceRevision != null) {
             Bar {
-                Caption(if (source.account == null) "游客请求需要单独授权" else "核对签名服务对当前账号的授权", Modifier.weight(1f))
-                Pill("签名服务", R.VerifiedUser) { go(Page.PluginDetail, source.pluginId) }
+                val issue = source.signingIssue
+                Caption(issue?.label ?: "当前身份已获签名授权", Modifier.weight(1f))
+                if (issue != null) AccessLink(AccessHelp(issue,id))
+                else Pill("签名服务", R.VerifiedUser) { go(Page.PluginDetail, source.pluginId) }
             }
         }
         if (source.account != null && "getMembership" in members) key(source.account) {
@@ -148,6 +151,12 @@ private fun Session.Login(source: Source, state: PlatformState, index: Int, last
             }
         } }
         if (source.account != null) Pill("切换为游客") { work { participate(id, guest = true); online.select(id, null) } }
+        state.missingAccess(id,AccessIssue.Login)?.let { help ->
+            Bar {
+                Caption("部分登录方式可能需要额外权限", Modifier.weight(1f))
+                AccessLink(help)
+            }
+        }
         LoginButtons(source, start)
     }
     Spacer(Modifier.height(15.dp))
@@ -240,6 +249,7 @@ internal fun Session.LoginFlow(login: LoginRequest, frame: Dp, dismiss: () -> Un
     val id = source.id
     var refresh by remember { mutableIntStateOf(0) }
     var scanned by remember { mutableStateOf(false) }
+    var help by remember { mutableStateOf<AccessHelp?>(null) }
     var status by remember { mutableStateOf(if (mode == "web") "请在登录窗口中完成授权" else "正在请求登录…") }
     var image by remember { mutableStateOf<ImageBitmap?>(null) }
     var smsNumber by remember { mutableStateOf("") }
@@ -263,6 +273,7 @@ internal fun Session.LoginFlow(login: LoginRequest, frame: Dp, dismiss: () -> Un
     }
     LaunchedEffect(task, refresh) {
         if (task.isBlank()) return@LaunchedEffect
+        help = null
         loading = true
         try {
             when (task) {
@@ -305,6 +316,7 @@ internal fun Session.LoginFlow(login: LoginRequest, frame: Dp, dismiss: () -> Un
                 ensureActive()
                 key = null
             }
+            help = e.accessHelp(id,login = true)
             status = when {
                 mode == "qr" && e is TimeoutCancellationException -> "二维码已过期，请刷新"
                 e is PluginFailure -> coda.plugins.loginProblem(e)
@@ -376,6 +388,7 @@ internal fun Session.LoginFlow(login: LoginRequest, frame: Dp, dismiss: () -> Un
             }
         }
     }
+    help?.let { AccessLink(it,dismiss) }
     Bar {
         if (mode == "qr") {
             DialogButton("刷新二维码", enabled = !scanned && (image != null || task.isEmpty())) {

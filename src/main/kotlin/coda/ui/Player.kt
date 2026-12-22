@@ -3,7 +3,7 @@
 package coda.ui
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -130,7 +130,8 @@ internal fun Session.MiniBar() {
                 else Cover(song, Modifier.size(40.dp).shadow(3.dp, small).clip(small), thumbnail = 40.dp)
                 Column(Modifier.weight(1f), Arrangement.spacedBy(1.dp)) {
                     Line(song?.title ?: "未在播放", size = 14, weight = FontWeight.SemiBold)
-                    Line(p.error ?: song?.artist?.ifBlank { "Coda" } ?: "Coda", size = 12,
+                    if (p.error != null && p.accessHelp != null) PlaybackSubtitle(p, size = 12)
+                    else Line(p.error ?: song?.artist?.ifBlank { "Coda" } ?: "Coda", size = 12,
                         color = if (p.error != null) colors.error else colors.onSurfaceVariant)
                 }
             }
@@ -203,7 +204,7 @@ internal fun Session.Controls() {
 }
 
 @Composable
-private fun PlaybackSubtitle(p: Playback, seek: SeekPreview? = null, size: Int = 11) {
+private fun Session.PlaybackSubtitle(p: Playback, seek: SeekPreview? = null, size: Int = 11) {
     val song = p.song
     val preview = remember(seek, p) {
         derivedStateOf { if (seek?.tracking == true) seek.elapsed(p) / 1000 else null }
@@ -216,7 +217,10 @@ private fun PlaybackSubtitle(p: Playback, seek: SeekPreview? = null, size: Int =
         p.loading -> "正在加载…"
         else -> listOf(song.artist, song.album).filter(String::isNotBlank).joinToString(" — ").ifBlank { "Coda" }
     }
-    Line(line, size = size, color = if (p.error == null) colors.onSurfaceVariant else colors.error)
+    val help = p.accessHelp
+    if (preview == null && p.error != null && help != null) {
+        Line("权限引导 ›  $line", Modifier.fillMaxWidth().action { accessGuide = help }, size, colors.primary)
+    } else Line(line, size = size, color = if (p.error == null) colors.onSurfaceVariant else colors.error)
 }
 
 // Match AppleMusicCapsuleScrubber / NowPlayingScrubber. A late duration
@@ -320,6 +324,10 @@ private fun Session.Transport(p: Playback, order: Boolean, hit: Int, size: Int, 
     }
     if (previous) Glyph(R.FastRewind, "上一首  " + commands.label(Command.Previous), enabled = enabled && p.radioSource == null, size = size, hit = hit) { player.previous() }
     Box(contentAlignment = Alignment.Center) {
+        val scene = LocalChromeGlass.current
+        if (enabled && scene.tier != GlassTier.Off) {
+            GlassFace(Modifier.size((hit - 4).coerceAtLeast(1).dp).graphicsLayer(), scene, GlassRole.Control, CircleShape)
+        }
         val retry = !p.playing && p.error != null
         val label = when { retry -> "重试播放"; p.playing -> "暂停"; else -> "播放" }
         Glyph(when { retry -> R.Refresh; p.playing -> R.Pause; else -> R.PlayArrow },
@@ -450,6 +458,7 @@ private fun Session.Extra(p: Playback, layout: CapsulePlan? = null, dismiss: (()
                         if (p.error != null) {
                             Text(p.error.orEmpty(), Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 color = colors.error, fontSize = 12.sp, lineHeight = 17.sp)
+                            p.accessHelp?.let { help -> Menu("权限引导", R.VerifiedUser) { open = false; accessGuide = help } }
                             if (!p.playing) Menu("重试播放", R.Refresh) { open = false; player.resume() }
                         }
                         if (p.mixStatus.isNotEmpty()) Menu(p.mixStatus, enabled = false) {}
@@ -508,12 +517,13 @@ internal fun Session.NowPlaying() {
 
 @Composable
 private fun Session.PlayerContent() {
-    var drag by remember { mutableStateOf<Float?>(null) }
-    val returning by animateFloatAsState(drag ?: 0f, if (drag == null) spring(.9f, 220f) else tween(0))
-    val displacement = drag ?: returning
-    SideEffect { playerDrag = displacement }
+    val scope = rememberCoroutineScope()
+    var dragging by remember { mutableStateOf(false) }
     DisposableEffect(this) { onDispose { playerDrag = 0f } }
+    // Feed drag and spring samples directly to the two layers. The player
+    // subtree and the route underneath need only the drag start/end events.
     val follow = Modifier.graphicsLayer {
+        val displacement = playerDrag
         translationY = displacement
         clip = displacement > 0f
         if (clip) shape = RoundedCornerShape((displacement / density / 8).coerceAtMost(18f).dp)
@@ -524,12 +534,13 @@ private fun Session.PlayerContent() {
         val height = maxHeight.value
         val hover = remember { MutableInteractionSource() }
         val hovered by hover.collectIsHoveredAsState()
-        val tint by animateFloatAsState(if (hovered || drag != null) .6f else .38f, tween(150))
+        val tint by detailProgress(if (hovered || dragging) .6f else .38f, 150)
         Box(Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(120.dp, 24.dp)
             .then(hand).hoverable(hover)
             .semantics { contentDescription = "收起播放页" }
             .clickable(hover, indication = null, role = Role.Button) { full = false }
             .pointerInput(height) {
+                var settling: Job? = null
                 try {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -541,24 +552,42 @@ private fun Session.PlayerContent() {
                             val move = event.changes.firstOrNull { it.id == down.id } ?: break
                             val delta = move.position - down.position
                             tracker.addPosition(move.uptimeMillis, move.position)
-                            if (drag == null && maxOf(abs(delta.x), abs(delta.y)) <= 3.dp.toPx()) {
+                            if (!dragging && maxOf(abs(delta.x), abs(delta.y)) <= 3.dp.toPx()) {
                                 if (!move.pressed) break
                                 continue
                             }
                             move.consume()
                             val y = delta.y / density
-                            drag = playerPull(y, height) * density
+                            if (!dragging) {
+                                settling?.cancel()
+                                dragging = true
+                            }
+                            playerDrag = playerPull(y, height) * density
                             if (!move.pressed) {
                                 val predicted = y + tracker.calculateVelocity().y / density * .2f
                                 if (dismissPlayer(height, y, predicted)) full = false
                                 break
                             }
                         }
-                        drag = null
+                        if (dragging) {
+                            dragging = false
+                            if (!animateUi) playerDrag = 0f
+                            else settling = scope.launch {
+                                animate(playerDrag, 0f, animationSpec = spring(.9f, 220f)) { value, _ ->
+                                    playerDrag = value
+                                }
+                            }
+                        }
                     }
-                } finally { drag = null }
+                } finally {
+                    settling?.cancel()
+                    dragging = false
+                    playerDrag = 0f
+                }
             }, Alignment.TopCenter) {
-            Box(follow.size(44.dp, 5.dp).background(Color.White.copy(tint), CircleShape))
+            Box(follow.size(44.dp, 5.dp).drawBehind {
+                drawRoundRect(Color.White, cornerRadius = CornerRadius(size.height / 2), alpha = tint)
+            })
         }
     }
 }
@@ -582,11 +611,19 @@ private fun Session.PlayerSurface() {
                 val frames = remember { PlayerFrames() }
                 // FluidBackground stops its spectrum reader and clock as soon
                 // as the window is hidden. Retain the still frame for quick restores.
-                val backdrop = blur && !releaseHiddenUi
+                val backdrop = graphics.glass.playerBackground && !releaseHiddenUi
                 val dynamic = backdrop && song != null && artwork.picture != null && p.playing && !p.loading &&
                     graphics.quality.fps > 0 && graphics.quality != FluidQuality.High
-                if (backdrop && song != null) FluidBackground(song, artwork, darkArtwork, frames)
-                else StaticPlayerBackground()
+                // Only high quality takes a second view of the fluid layer. The
+                // lyrics, cover, transport and playback clock are never in it.
+                val tier = LocalGlassTier.current
+                val useCover = backdrop && song != null && artwork.picture != null
+                val busy = tier == GlassTier.Full && frames.glassBudget.busy
+                val glass = rememberGlassScene(tier.player(useCover, busy))
+                Box(Modifier.matchParentSize().glassSource(glass, playerCaption)) {
+                    if (backdrop && song != null) FluidBackground(song, artwork, darkArtwork, frames)
+                    else StaticPlayerBackground()
+                }
                 val topTint = if (titleBar == null) playerCaption else Color.Black.copy(.18f)
                 PlayerGradient(Modifier.fillMaxWidth().height(64.dp),
                     Brush.verticalGradient(listOf(topTint, topTint.copy(alpha = 0f))))
@@ -594,7 +631,8 @@ private fun Session.PlayerSurface() {
                 PlayerGradient(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(112.dp),
                     Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(if (highContrast) .30f else .15f))))
                 val clock = if (dynamic) frames.sample else null
-                CompositionLocalProvider(LocalBottomClearance provides 0.dp, LocalPlayerFrame provides clock) {
+                CompositionLocalProvider(LocalBottomClearance provides 0.dp, LocalPlayerFrame provides clock,
+                    LocalChromeGlass provides glass) {
                     // Keep in-progress favorites and list positions across the layout change.
                     val content = remember {
                         movableContentOf<Playback, Boolean> { state, wide -> PlaybackPanel(state, wide) }
@@ -640,7 +678,8 @@ private fun Session.trackDestinations(song: Song?): List<Entry> {
 
 @Composable
 private fun Session.Artwork(p: Playback, size: Dp, artwork: ArtworkImage) {
-    val scale = animateFloatAsState(if (p.playing) 1f else .95f, spring(.6f, 246.74f))
+    val scale = if (detailMotion) animateFloatAsState(if (p.playing) 1f else .95f, spring(.78f, 320f))
+        else rememberUpdatedState(1f)
     val song = p.song
     val album = trackDestinations(song).firstOrNull { it.category == Category.ALBUM }
     val shadow = if (graphics.quality == FluidQuality.Low) Modifier
@@ -715,9 +754,13 @@ internal fun PanelButton(icon: ImageVector, label: String, selected: Boolean, en
     val emphasis by detailProgress(if (selected) 1f else 0f, 165)
     Box(Modifier.size(side.dp).graphicsLayer { alpha = .65f + .35f * emphasis }
         .semantics { this.selected = selected }, Alignment.Center) {
-        Spacer(Modifier.size((side - 6).dp).drawBehind {
-            if (emphasis > 0f) drawRoundRect(Color.White, cornerRadius = CornerRadius(10.dp.toPx()), alpha = .16f * emphasis)
-        })
+        val shape = RoundedCornerShape(11.dp)
+        val rim = if (LocalGlassTier.current != GlassTier.Off) Modifier.glassEdge(shape, dark = true, raised = false) else Modifier
+        Spacer(Modifier.size((side - 6).dp).graphicsLayer {
+            alpha = emphasis
+            scaleX = .86f + .14f * emphasis
+            scaleY = scaleX
+        }.background(Color.White.copy(.16f), shape).then(rim))
         Glyph(icon, label, enabled = enabled, hit = side, size = 20, onClick = click)
     }
 }

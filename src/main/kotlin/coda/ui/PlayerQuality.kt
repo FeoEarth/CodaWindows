@@ -40,11 +40,13 @@ private val pill = Modifier.height(21.dp).clip(CircleShape)
 internal fun Session.QualityBadge(p: Playback) {
     if (p.song == null) return
     val mixing = p.mixPercent != null
+    val motion = detailMotion
     AnimatedContent(mixing, transitionSpec = {
-        (fadeIn(tween(250)) + scaleIn(tween(250), initialScale = .92f)) togetherWith
+        if (!motion) (EnterTransition.None togetherWith ExitTransition.None) using null
+        else (fadeIn(tween(250)) + scaleIn(tween(250), initialScale = .92f)) togetherWith
             (fadeOut(tween(250)) + scaleOut(tween(250), targetScale = .92f))
     }, contentAlignment = Alignment.Center, label = "音质与混音") { active ->
-        if (active) MixStatus(p.mixPercent ?: 100, p.mixTarget, !background && p.playing && mixing)
+        if (active) MixStatus(p.mixPercent ?: 100, p.mixTarget, motion && p.playing && mixing)
         else {
             // Use the served tier only. Preferences and codec details stay in the picker.
             val title = qualityLabels[qualityLevel(p.resolvedQuality)] ?: "音质"
@@ -80,7 +82,8 @@ private fun WaveMark(tint: Color) {
 @Composable
 private fun MixStatus(percent: Int, title: String?, animate: Boolean) {
     val value = percent.coerceIn(0, 100)
-    val progress = animateFloatAsState(value / 100f, tween(120, easing = LinearEasing))
+    val progress = if (animate) animateFloatAsState(value / 100f, tween(120, easing = LinearEasing))
+        else rememberUpdatedState(value / 100f)
     val tint = Color.White.copy(.86f)
     val font = TextStyle(fontFamily = uiFamily, color = tint, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
     Row(pill.background(Color.White.copy(.16f)).padding(horizontal = 8.dp).clearAndSetSemantics {

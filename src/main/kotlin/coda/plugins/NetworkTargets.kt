@@ -112,7 +112,7 @@ internal fun PluginGrants.retained(manifest: PluginManifest, previous: PluginMan
     val added = PluginFeatures.available(manifest, null) - PluginFeatures.available(previous, null)
     val keep = copy(permissions = permissions, hosts = hosts.intersect(manifest.hosts),
         deniedFeatures = deniedFeatures + added)
-    if ("net" !in permissions) return keep.copy(addresses = emptyMap(), loginPage = false, dynamicMedia = false)
+    if ("net" !in permissions) return keep.copy(addresses = addresses.refusals(), loginPage = false, dynamicMedia = false)
     val media = manifest.sources.any { "playback.audio@1" in it.requires }
     val old = previous.extensions.network
     val next = manifest.extensions.network

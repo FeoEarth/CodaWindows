@@ -41,6 +41,7 @@ dependencies {
     implementation("org.jetbrains.compose.material3:material3-desktop:$compose")
     implementation("org.jetbrains.compose.material:material-icons-extended-desktop:1.7.3")
     implementation("dev.chrisbanes.haze:haze:1.7.3")
+    implementation("io.github.kyant0:backdrop-desktop:2.0.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
     implementation("org.json:json:20261213")
     implementation("net.java.dev.jna:jna-platform:5.19.1")

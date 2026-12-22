@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.unit.*
 import coda.core.*
+import coda.accessHelp
 import coda.online.installationProblem
 import coda.online.packageSourceLabel
 import coda.plugins.lxHttpsUrl
@@ -165,7 +166,9 @@ private fun Session.InstalledPlugins(state: PlatformState) {
                 if (plugins.isEmpty()) {
                     PreferenceNote("先选常用的音乐平台，确认插件权限后安装。也可以把已有的插件包拖到窗口里。")
                     Pill("选择音乐平台", R.RssFeed, true) { go(Page.PluginIndexes) }
-                } else PlatformActions(state)
+                } else {
+                    PlatformActions(state,plugins)
+                }
                 plugins.forEachIndexed { index, plugin ->
                     if (index > 0) HorizontalDivider(color = colors.outlineVariant)
                     Row(Modifier.fillMaxWidth().clip(small).action { go(Page.PluginDetail, plugin.id) }.padding(4.dp),
@@ -196,6 +199,7 @@ private fun Session.InstalledPlugins(state: PlatformState) {
                 }
                 PreferenceLink(Page.PluginIndexes, R.RssFeed, "${state.subscriptions.size} 个订阅")
                 PreferenceLink(Page.CustomSources, R.AudioFile, "${state.plugins.count { it.lx }} 个音源")
+                ImportDefaults()
             }
             if (updates.isNotEmpty()) PreferenceGroup("订阅中可更新的插件") {
                 PreferenceNote("根据已保存的订阅显示。安装前请核对插件来源、版本和权限。")
@@ -219,14 +223,15 @@ private fun Session.InstalledPlugins(state: PlatformState) {
 }
 
 @Composable
-private fun Session.PlatformActions(state: PlatformState) {
+private fun Session.PlatformActions(state: PlatformState, plugins: List<Extension> = emptyList()) {
     val ready = state.sources.filter { !it.matchOnly && it.problem == null }
     val search = ready.any { it.canSearch() }
     val login = ready.firstOrNull { it.canSignIn() && it.account.isNullOrBlank() }
-    if (search || login != null) {
+    if (search || login != null || plugins.size > 1) {
         PreferenceActions {
             if (search) Pill("去搜歌", R.Search, true) { runCommand(Command.Search) }
             if (login != null) Pill("登录账号", R.AccountCircle) { go(Page.Account, login.id) }
+            BatchAccess(plugins)
         }
         Spacer(Modifier.height(7.dp))
     }
@@ -478,12 +483,29 @@ private fun Session.CustomSources(plugins: List<Extension>) {
     PreferenceFeed {
         item {
             PreferenceHeading(Page.CustomSources.label)
-            PreferenceActions { PluginImportButtons(lx = true) }
+            PreferenceActions {
+                PluginImportButtons(lx = true)
+                BatchAccess(plugins)
+            }
             PreferenceNote("可粘贴 LX 脚本、公网直链或 Android 导出的音源。选择按地址授权后，首次访问时再确认。")
+            ImportDefaults(lx = true)
             Spacer(Modifier.height(16.dp))
             if (plugins.isEmpty()) PreferenceNote("暂无 LX 音源。导入可信的脚本并审核网络权限后，可在音源优选中选择。")
         }
         items(plugins.sortedByDescending { it.enabled }, key = { it.id }) { plugin -> LxSource(plugin) }
+    }
+}
+
+@Composable
+internal fun Session.BatchAccess(plugins: List<Extension>, before: () -> Unit = {}) {
+    if (plugins.size < 2) return
+    Pill("批量授权", R.Security, enabled = busy == 0) {
+        val ids = plugins.map { it.id }
+        before()
+        work {
+            val saved = online.permissionsBatch(ids)
+            if (saved > 0) notify("已保存 $saved 项权限设置")
+        }
     }
 }
 
@@ -522,6 +544,9 @@ private fun Session.LxSource(plugin: Extension) {
                             val ms = app.checkLxLatency(song,id)
                             measured = ms
                             notify("${plugin.name} · 解析与首段音频  $ms ms")
+                        } catch (error: Exception) {
+                            currentCoroutineContext().ensureActive()
+                            accessGuide = error.accessHelp(if (error is LxCatalogRequired) song.sourceId else id) ?: throw error
                         } finally { checking = false }
                     }
                 }

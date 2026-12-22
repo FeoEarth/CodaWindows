@@ -31,6 +31,10 @@ private fun JSONObject.readTiers(digest: String): Map<String, List<String>>? {
     }
 }
 
+// The IO worker owns the exact bytes that were inspected. No script is
+// evaluated or persisted while the user is still editing the batch.
+internal class PreparedLx(val id: String, val page: LxReview, val commit: (LxChoice) -> LxAccessMode)
+
 internal class LxRegistry(
     private val directory: File,
     private val log: coda.Diagnostics? = null,
@@ -271,22 +275,27 @@ internal class LxRegistry(
         }
     }
 
-    fun install(raw: String, origin: String? = null, enabled: Boolean = true): LxAccessMode {
+    fun prepareImport(raw: String, origin: String? = null, enabled: Boolean = true): PreparedLx {
         val current = script(raw,LxAccess.offline,false,origin)
         val previous = scripts.values.firstOrNull { it.digest == current.digest } ?: scripts[current.id]
-        return reviewCandidate(current,previous,enable=enabled)
+        return prepare(current,previous,enable=enabled)
     }
+
+    fun install(raw: String, origin: String? = null, enabled: Boolean = true) =
+        reviewOne(prepareImport(raw,origin,enabled))
+
+    fun reviewOne(item: PreparedLx) = item.commit(reviewScript(item.page))
 
     fun update(id: String, fetch: (String) -> String): Boolean {
         val previous = scripts.getValue(id)
         val origin = requireNotNull(previous.origin) { "此脚本没有保存可更新的原址" }
         val candidate = script(fetch(origin),LxAccess.offline,false,origin)
         if (candidate.digest == previous.digest) return false
-        reviewCandidate(candidate,previous,previous.enabled)
+        reviewOne(prepare(candidate,previous,previous.enabled))
         return true
     }
 
-    private fun reviewCandidate(candidate: Script, previous: Script?, enable: Boolean): LxAccessMode {
+    private fun prepare(candidate: Script, previous: Script?, enable: Boolean): PreparedLx {
         val slot = previous?.id ?: candidate.id
         val same = previous?.digest == candidate.digest
         val editing = candidate === previous
@@ -305,19 +314,32 @@ internal class LxRegistry(
             candidate.origin?.let { parseNetworkAddress(it)?.originKey() },
             candidate.origin != null && previous?.origin == candidate.origin, previous?.automatic == true && same,
             suggestions = lxSuggestedDomains(candidate.source),
-            mode = if (same && existing.online) existing.mode else LxAccessMode.Strict, editing = editing,
+            mode = if (same && (existing.online || editing && !enable)) existing.mode else LxAccessMode.Strict, editing = editing,
             denied = existing.denied, approved = approved,
             offlineStartup = existing.offlineStartup, askHttp = same && existing.askHttp,
-            httpOrigins = candidates.intersect(approved) + (candidates - approved).take(free))
-        val choice = reviewScript(request)
-        val access = LxAccess.reviewed(choice,existing,same,request.httpOrigins)
-        save(script(candidate.source,access,enable,candidate.origin.takeIf { choice.keepOrigin },slot,choice.automatic), previous, expected)
-        return access.mode
+            httpOrigins = candidates.intersect(approved) + (candidates - approved).take(free), enabled = enable,
+            firstImport = previous == null)
+        return PreparedLx(slot, request) { choice ->
+            val access = LxAccess.reviewed(choice,existing,same,request.httpOrigins)
+            val origin = candidate.origin.takeIf { choice.keepOrigin }
+            if (editing && access == expected && candidate.automatic == choice.automatic &&
+                candidate.enabled == enable && candidate.origin == origin) {
+                check(scripts[slot] === previous && candidate.access === expected) { "脚本或权限已变更，请重试" }
+            } else {
+                save(script(candidate.source,access,enable,origin,slot,choice.automatic),previous,expected)
+            }
+            access.mode
+        }
+    }
+
+    fun prepareEdit(id: String): PreparedLx {
+        val current = scripts.getValue(id)
+        return prepare(current,current,current.enabled)
     }
 
     fun review(id: String) {
         val old = scripts.getValue(id)
-        reviewCandidate(old,old,old.enabled || !old.access.online)
+        reviewOne(prepare(old,old,old.enabled || !old.access.online))
     }
     @Synchronized fun remove(id: String) {
         check(owns(id))
@@ -333,7 +355,7 @@ internal class LxRegistry(
     fun enable(id: String, enabled: Boolean) {
         val old = scripts.getValue(id)
         val before = old.access
-        if (enabled && !before.online) { reviewCandidate(old,old,true); return }
+        if (enabled && !before.online) { reviewOne(prepare(old,old,true)); return }
         save(script(old.source,before,enabled,old.origin,id,old.automatic),old,before)
     }
     fun tiers(song: Song) = availableTiers(song, automatic = false)

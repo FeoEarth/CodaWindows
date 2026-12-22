@@ -57,7 +57,7 @@ internal fun PluginLinks(dismiss: () -> Unit, submit: (List<String>) -> Unit) {
                 rejected = if (it.length > LINK_INPUT_LIMIT) "内容过长，请分批导入" else ""
                 text = if (rejected.isEmpty()) it else ""
             }
-            ReviewText("推荐 HTTPS。HTTP 直链需单独确认，仅限插件包和 LX 脚本。重复链接只读取一次。")
+            ReviewText("推荐 HTTPS。HTTP 直链可一次确认，仅限本次读取插件包和 LX 脚本。重复链接只读取一次。")
         }
         ReviewActions("读取并审核", { submit(links) }, dismiss,
             summary = "共 ${links.size} 个链接", error = issue, enabled = issue.isEmpty() && links.isNotEmpty())

@@ -243,6 +243,7 @@ private fun Modifier.fluidLayer(quality: FluidQuality) = layout { measurable, co
 // Coalesce background, rail, word reveal and queue meter invalidations. Only
 // the full player observes these samples. Audio and line selection use the source clock.
 internal class PlayerFrames {
+    val glassBudget = GlassFrameBudget()
     var sample by mutableStateOf<MutableState<Playback>?>(null)
         private set
 
@@ -324,6 +325,11 @@ internal fun Session.FluidBackground(
     val accelerated = LocalAccelerated.current
     var rasterOnly by remember(accelerated) { mutableStateOf(false) }
     val direct = accelerated && !rasterOnly
+    val lensBudget by rememberUpdatedState(if (direct && LocalGlassTier.current == GlassTier.Full) frames.glassBudget else null)
+    DisposableEffect(lensBudget) {
+        val active = lensBudget
+        onDispose { active?.reset() }
+    }
     // A bound cover must retire with its source even when playback continues.
     val generation = if (song.sourceId == "local") 0L else art.generation
     var fallback by remember(direct, generation) { mutableStateOf(false) }
@@ -362,12 +368,16 @@ internal fun Session.FluidBackground(
                     if (!window.isShowing || ((window as? Frame)?.extendedState ?: 0) and Frame.ICONIFIED != 0 ||
                         bounds.width == 0 || bounds.height == 0) {
                         listen(false)
+                        lensBudget?.reset()
+                        scheduled = 0L
+                        costMs = 0L
                         delay(200)
                         continue
                     }
                     if (cover == null) {
                         last = null
                         frames.publish(null)
+                        lensBudget?.reset()
                         listen(false)
                         snapshotFlow { picture }.first { it != null }
                         continue
@@ -427,6 +437,8 @@ internal fun Session.FluidBackground(
                         // One still frame on pause/resize. No polling or frequency
                         // analysis until a visible input actually changes.
                         scheduled = 0L
+                        lensBudget?.reset()
+                        costMs = 0L
                         snapshotFlow {
                             viewport != size || picture !== last || currentQuality != mode ||
                                 darkArtwork != flow.dark || contrast != flow.increasedContrast ||
@@ -436,6 +448,7 @@ internal fun Session.FluidBackground(
                     }
                     val elapsed = (System.nanoTime() - now) / 1_000_000L
                     costMs = (costMs * 3 + elapsed + lateMs) / 4
+                    lensBudget?.sample(costMs, now)
                     val interval = fluidIntervalMs(mode, direct, bounds, costMs)
                     scheduled = now + interval * 1_000_000L
                     delay((interval - elapsed).coerceAtLeast(1))

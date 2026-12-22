@@ -3,7 +3,7 @@ package coda
 
 import coda.core.*
 import coda.library.DesktopLibrary
-import coda.library.GeneratedAsset
+import coda.library.StoragePaths
 import coda.library.PortableSettingsCodec
 import coda.library.StorageArea
 import coda.library.storageSnapshot
@@ -47,10 +47,11 @@ internal class Client(
     private val catalog = MusicCatalog(gate)
     private val management = Management(gate)
     override val online: Online = Platforms(gate,accounts,management,catalog)
-    private val streamDirectory = data.resolve("stream")
+    private val storagePaths = StoragePaths(data.toPath(), if (Platform.isWindows()) coda.system.home else null)
+    private val streamDirectory = storagePaths.current(StorageArea.Media).toFile()
     private val cacheRevision = MutableStateFlow(0L)
     override val playbackCacheMiB = MutableStateFlow(0)
-    private val cache = MediaCache(streamDirectory) { playbackCacheMiB.value }
+    private val cache = MediaCache(streamDirectory,storagePaths.managed(StorageArea.Media)) { playbackCacheMiB.value }
 
     // This runs on the IO scope. Volume capacity can block on Windows. Only
     // count spool files, never the library, downloads or files linked elsewhere.
@@ -66,19 +67,19 @@ internal class Client(
     private fun playbackPreference(): String =
         preferences.get(if (streams.metered) "audioQualityMetered" else "audioQuality", "exhigh")
     private val sourcesReady = CompletableDeferred<Unit>()
-    override val library = DesktopLibrary(data.resolve("library").toPath(),bin,diagnostic = log::event) { song,selection,refresh ->
+    override val library = DesktopLibrary(data.resolve("library").toPath(),bin,log::event,storagePaths) { song,selection,refresh ->
         sourcesReady.await()
         streams.downloads.resolve(song,selection,refresh)
     }
     override val player = DesktopPlayer(data,bin.toFile(),streams)
-    override val lyrics = TranscriptStore(player,gate,catalog,preferences,library,data.resolve("lyrics"))
-    private val art = data.resolve("pictures").apply { mkdirs() }
+    override val lyrics = TranscriptStore(player,gate,catalog,preferences,library,data.resolve("lyrics"),storagePaths)
+    private val art = storagePaths.current(StorageArea.Covers).toFile().also { data.resolve("pictures").mkdirs() }
     override val artworkGeneration = MutableStateFlow(0L)
     private val picture = MutableStateFlow<Triple<Song,Long,String>?>(null)
     val currentPicture = picture.asStateFlow()
     private val artworkStore = Artwork(art,gate,log,
         { preferences.getBoolean("artwork.anonymousDisplay",true) }, { artworkGeneration.value },
-        { library.offline(it) != null })
+        { library.offline(it) != null },storagePaths)
     private val settingsListener = PreferenceChangeListener { event ->
         if (event.key == "artwork.anonymousDisplay") artworkGeneration.update { it + 1 }
         if (event.key == MusicProxy.PREFERENCE) MusicProxy.enabled = preferences.getBoolean(MusicProxy.PREFERENCE, true)
@@ -189,7 +190,8 @@ internal class Client(
         library.clearMediaCache = {
             cache.clearUnused()
             artworkStore.pruneOffline(library.state.value.downloads)
-            GeneratedAsset.Cover.clear(art.toPath())
+            storagePaths.clearGenerated(StorageArea.Media)
+            storagePaths.clearGenerated(StorageArea.Covers)
             lyrics.refresh()
         }
         library.account = {
@@ -379,21 +381,30 @@ internal class Client(
     }
     override suspend fun storage() = withContext(Dispatchers.IO) {
         cacheRevision.update { it + 1 }
-        storageSnapshot(data.toPath(),cache.bufferedBytes(idleOnly = true))
+        storageSnapshot(storagePaths.data,cache.bufferedBytes(idleOnly = true),storagePaths)
+    }
+    override suspend fun storageLocation(areas: Set<StorageArea>, parent: String?) = withContext(Dispatchers.IO) {
+        storagePaths.select(areas,parent?.let { Path.of(it) })
+    }
+    override suspend fun undoStorageLocation(area: StorageArea) = withContext(Dispatchers.IO) {
+        storagePaths.undo(area)
     }
     override suspend fun clearCache(kind: StorageArea) = withContext(Dispatchers.IO) {
         log.measure("storage.clear") { clearCacheFiles(kind) }
     }
     private suspend fun clearCacheFiles(kind: StorageArea) {
         when (kind) {
-            StorageArea.Media -> cache.clearUnused()
+            StorageArea.Media -> {
+                cache.clearUnused()
+                storagePaths.clearGenerated(kind)
+            }
             StorageArea.Covers -> {
                 library.clearGeneratedCovers()
-                GeneratedAsset.Cover.clear(art.toPath())
+                storagePaths.clearGenerated(kind)
                 artworkGeneration.update { it + 1 }
             }
             StorageArea.Lyrics -> {
-                GeneratedAsset.Lyrics.clear(data.toPath().resolve("lyrics"))
+                storagePaths.clearGenerated(kind)
                 lyrics.refresh()
             }
             StorageArea.Offline -> error("请在下载中心管理离线音乐")

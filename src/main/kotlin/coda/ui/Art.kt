@@ -373,9 +373,13 @@ internal fun CoverContent(song: Song?, modifier: Modifier, artwork: ArtworkImage
     Box(modifier.clip(if (large) round else small).background(colors.surfaceVariant), Alignment.Center) {
         if (picture != null) {
             val fade = if (playerCover) {
-                val opacity = remember(picture) { Animatable(0f) }
-                LaunchedEffect(opacity) { opacity.animateTo(1f, tween(250, easing = FastOutLinearInEasing)) }
-                Modifier.graphicsLayer { alpha = opacity.value }
+                val motion = detailMotion
+                val opacity = remember(picture) { Animatable(if (motion) 0f else 1f) }
+                LaunchedEffect(opacity, motion) {
+                    if (!motion) opacity.snapTo(1f)
+                    else if (opacity.value != 1f) opacity.animateTo(1f, tween(250, easing = FastOutLinearInEasing))
+                }
+                if (motion) Modifier.graphicsLayer { alpha = opacity.value } else Modifier
             } else Modifier
             val area = Modifier.fillMaxSize().then(fade)
             if (playerCover && !LocalAccelerated.current) CachedPlayerCover(picture, area)

@@ -70,6 +70,9 @@ internal fun storageSize(bytes: Long): String = when {
 
 @Composable
 internal fun Session.Storage() {
+    val scope = rememberCoroutineScope()
+    val scroll = route.scroll
+    val animate = detailMotion
     var version by remember { mutableIntStateOf(0) }
     var sizes by remember { mutableStateOf<StorageSnapshot?>(null) }
     var problem by remember { mutableStateOf("") }
@@ -87,6 +90,9 @@ internal fun Session.Storage() {
             Panel {
                 Bar {
                     Title("本机存储", Modifier.weight(1f), 16)
+                    Pill("存储位置",R.FolderOpen) {
+                        scope.launch { if (animate) scroll.animateScrollToItem(1) else scroll.scrollToItem(1) }
+                    }
                     Glyph(R.Refresh, "刷新占用", enabled = !loading && busy == 0) { version++ }
                 }
                 if (problem.isNotBlank()) Text(problem, color = colors.error)
@@ -100,6 +106,10 @@ internal fun Session.Storage() {
                 DownloadPreference()
                 PlaybackCacheSettings()
             }
+        }
+        item {
+            Spacer(Modifier.height(16.dp))
+            StorageLocations(sizes, !loading && busy == 0) { version++ }
         }
     }
 }
@@ -118,7 +128,7 @@ private fun Session.StorageUsage(stats: StorageSnapshot, enabled: Boolean, refre
         }
     }
     Bar {
-        Line(if (stats.partial) "已统计的 Coda 数据" else "Coda 数据目录", Modifier.weight(1f))
+        Line(if (stats.partial) "已统计的 Coda 数据" else "Coda 数据", Modifier.weight(1f))
         Line(storageSize(stats.dataBytes))
     }
     if (stats.partial) PreferenceNote("部分文件暂时无法读取，已从统计中跳过。")
@@ -141,7 +151,7 @@ private fun Session.StorageUsage(stats: StorageSnapshot, enabled: Boolean, refre
                     StorageArea.Covers -> "保留自定义封面和离线音乐封面。"
                     else -> "只清理自动获取的歌词，保留手动指定的版本。"
                 }
-                ask("清理$label？","可清理约 ${storageSize(stats.cleanable(area))}。$note","清理",destructive = true) {
+                ask("清理$label？","可清理约 ${storageSize(stats.cleanable(area))}，包括原位置中可访问的缓存。$note","清理",destructive = true) {
                     work {
                         try {
                             app.clearCache(area)
@@ -152,7 +162,7 @@ private fun Session.StorageUsage(stats: StorageSnapshot, enabled: Boolean, refre
             }
         }
     }
-    PreferenceNote("统计仅包含 Coda 数据目录，不含导入的音乐文件夹和另存到其他目录的歌曲。")
+    PreferenceNote("统计包含本机数据和已设置的缓存、离线目录，不含导入的音乐文件夹和单独导出的歌曲。")
 }
 
 @Composable

@@ -629,9 +629,8 @@ private fun Session.FeaturedCard(card: Feature) {
     val mark = platformMarks.declaration(provider)
     val tint = mark.paletteColor(2, colors.primary)
     val loading = entry != null && pendingEntry == entry
-    val reveal by animateFloatAsState(if (hover || keyboard || loading) 1f else 0f,
-        spring(dampingRatio = .87f, stiffness = 510f))
-    val scale by animateFloatAsState(if (pressed) .97f else if (hover) 1.012f else 1f,
+    val reveal by detailProgress(if (hover || keyboard || loading) 1f else 0f, 145)
+    val scale by if (!detailMotion) rememberUpdatedState(1f) else animateFloatAsState(if (pressed) .97f else if (hover) 1.012f else 1f,
         spring(dampingRatio = .86f, stiffness = 520f))
     fun play() {
         val controller = player

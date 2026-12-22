@@ -3,7 +3,10 @@
 // Compare from the first answer, bounded independently by the no-result deadline.
 package coda.online
 
+import coda.accessHelp
+import coda.core.AccessIssue
 import coda.diagnosticReason
+import coda.plugins.PluginFailure
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.onTimeout
@@ -13,15 +16,29 @@ import java.util.concurrent.atomic.AtomicInteger
 
 private const val PLAYBACK_DEADLINE_MS = 26_000L
 
+// Only promote a permission failure that the host has attributed to an
+// actual provider. Never use a script's message or treat a paywall as a grant.
+internal fun Exception?.routedAccessBlock(): Boolean {
+    if (this !is PluginFailure || failedProvider == null) return false
+    val help = accessHelp(failedProvider) ?: return false
+    return help.issue != AccessIssue.Membership
+}
+
 internal data class RankedAudio<I, T>(
     val choice: Pair<I, T>?, val failures: Map<I, String>, val causes: Map<I, Exception> = emptyMap(),
     val deadlineReached: Boolean = false,
 ) {
     // A fast negative from the first provider says nothing about the sources
     // that ran out of time. Don't count unstarted providers as failed either.
-    fun failure(first: I, retryFailure: Exception? = null): Exception = causes.values.firstOrNull { it.diagnosticReason() == "timeout" }
-        ?: if (deadlineReached) java.net.SocketTimeoutException("音源响应超时")
-        else retryFailure ?: causes[first] ?: java.io.IOException("未找到可以播放的音频")
+    fun failure(first: I, retryFailure: Exception? = null): Exception {
+        causes.values.firstOrNull { it.diagnosticReason() == "timeout" }?.let { return it }
+        if (deadlineReached) return java.net.SocketTimeoutException("音源响应超时")
+        val primary = retryFailure ?: causes[first]
+        if (primary == null || primary is PluginFailure && primary.tierUnavailable()) {
+            causes.values.firstOrNull { it.routedAccessBlock() }?.let { return it }
+        }
+        return primary ?: java.io.IOException("未找到可以播放的音频")
+    }
 }
 
 /**

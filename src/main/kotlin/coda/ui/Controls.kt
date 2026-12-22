@@ -22,11 +22,16 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
+
+@Composable
+internal fun detailColor(target: Color, duration: Int = 130): State<Color> =
+    if (detailMotion) animateColorAsState(target, tween(duration)) else rememberUpdatedState(target)
 
 /** The icon may be a passive indicator in a larger, toggleable list row. */
 @Composable
@@ -69,19 +74,23 @@ internal fun CodaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit,
     val focused by source.collectIsFocusedAsState()
     val pressed by source.collectIsPressedAsState()
     val position by detailProgress(if (checked) 1f else 0f)
-    val track by animateColorAsState(when {
-        checked -> colors.primary
-        hover -> colors.onSurfaceVariant.copy(.54f)
-        else -> colors.onSurfaceVariant.copy(.36f)
-    },tween(130))
+    val stretch by detailProgress(if (pressed && detailMotion) 1f else 0f, if (pressed) 70 else 150)
+    val idle = colors.onSurfaceVariant.copy(if (hover) .54f else .36f)
+    val travel = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
+    val active = colors.primary
     Box(modifier.size(42.dp,30.dp).then(if (enabled) hand else Modifier)
         .toggleable(checked,source,null,enabled,Role.Switch,onCheckedChange)
         .alpha(if (enabled) 1f else .44f),Alignment.Center) {
         if (focused) Box(Modifier.size(42.dp,28.dp).border(1.dp,colors.primary,CircleShape))
-        Box(Modifier.size(36.dp,22.dp).background(track,CircleShape).padding(2.dp)) {
-            Box(Modifier.offset { IntOffset((if (pressed) 11.dp else 14.dp).times(position).roundToPx(),0) }
-                .size(if (pressed) 21.dp else 18.dp,18.dp).shadow(2.dp,CircleShape)
-                .background(Color.White,CircleShape))
+        Box(Modifier.size(36.dp,22.dp).drawBehind {
+            drawRoundRect(lerp(idle, active, position), cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f))
+        }.padding(2.dp)) {
+            Box(Modifier.size(18.dp).graphicsLayer {
+                val width = 3.dp.toPx() * stretch
+                translationX = travel * ((14.dp.toPx() - width) * position + width / 2f)
+                scaleX = 1f + width / size.width.coerceAtLeast(1f)
+                scaleY = 1f - .06f * stretch
+            }.shadow(2.dp, CircleShape).glassKnob(pressed))
         }
     }
 }
@@ -102,7 +111,8 @@ internal fun CodaSlider(value: Float, onValueChange: (Float) -> Unit, modifier: 
     val focused by source.collectIsFocusedAsState()
     val dragging by source.collectIsDraggedAsState()
     val pressed by source.collectIsPressedAsState()
-    val scale by detailProgress(if (enabled && (dragging || pressed)) 1.16f else 1f, 110)
+    val scale by detailProgress(if (enabled && detailMotion && (dragging || pressed)) 1.16f else 1f, 110)
+    val thumbWidth = if (LocalGlassTier.current == GlassTier.Off) 1f else 1.1f
     val state = remember(steps, valueRange) { SliderState(value, steps, valueRange) }
     state.value = value
     // Material's key handler captures the last composed position. An arrow
@@ -135,7 +145,8 @@ internal fun CodaSlider(value: Float, onValueChange: (Float) -> Unit, modifier: 
         enabled = enabled,
         interactionSource = source,onValueChangeFinished = onValueChangeFinished,
         thumb = {
-            Box(Modifier.size(16.dp).graphicsLayer { scaleX = scale; scaleY = scale }.shadow(2.dp,CircleShape).background(Color.White,CircleShape)
+            Box(Modifier.size(16.dp).graphicsLayer { scaleX = scale * thumbWidth; scaleY = scale }
+                .shadow(2.dp,CircleShape).glassKnob(dragging || pressed)
                 .border(1.dp,if (focused) colors.primary else Color.Black.copy(.12f), CircleShape))
         }, track = {
             val f = ((value-valueRange.start)/(valueRange.endInclusive-valueRange.start).coerceAtLeast(.00001f)).coerceIn(0f,1f)
@@ -165,26 +176,37 @@ internal fun CodaInput(value: String, onValueChange: (String) -> Unit, modifier:
     if (focusKey != null) LaunchedEffect(focusKey) { focus.requestFocus() }
     val active = enabled && focused
     val frame = when { prominent -> RoundedCornerShape(12.dp); search -> RoundedCornerShape(10.dp); else -> small }
-    val fill by animateColorAsState(when {
+    val fill by detailColor(when {
         prominent -> colors.onSurface.copy(if (hover && !active) .082f else .06f)
         active -> colors.surface
         else -> colors.surfaceVariant.copy(.70f)
-    }, tween(110))
-    val edge by animateColorAsState(when {
+    }, 110)
+    val edge by detailColor(when {
         active -> colors.primary.copy(if (prominent) .46f else .78f)
         prominent -> Color.Transparent
         hover -> colors.onSurfaceVariant.copy(.44f)
         else -> colors.outlineVariant
-    }, tween(110))
+    }, 110)
     // Keep the focus ring inside the field so tight rows never crop it or shift the text.
-    val ring by animateColorAsState(colors.primary.copy(when {
+    val ring by detailColor(colors.primary.copy(when {
         !active -> 0f
         prominent -> .10f
         else -> .20f
-    }), tween(110))
+    }), 110)
     Row(modifier.height(when { prominent -> 48.dp; search -> 35.dp; else -> 32.dp })
-        .clip(frame).hoverable(hoverSource,enabled).background(fill)
-        .border(3.dp, ring, frame).border(1.dp, edge, frame)
+        .clip(frame).hoverable(hoverSource, enabled).drawWithCache {
+            // Read animated colors only during drawing. The existing clip keeps
+            // the inner half of each centered stroke, including rounded corners.
+            val outline = frame.createOutline(size, layoutDirection, this)
+            val focusStroke = Stroke(6.dp.toPx())
+            val edgeStroke = Stroke(2.dp.toPx())
+            onDrawWithContent {
+                drawRect(fill)
+                drawContent()
+                if (ring.alpha > 0f) drawOutline(outline, ring, style = focusStroke)
+                if (edge.alpha > 0f) drawOutline(outline, edge, style = edgeStroke)
+            }
+        }
         .padding(start = if (prominent) 16.dp else 10.dp, end = if (prominent) 4.dp else 6.dp)
         .alpha(if (enabled) 1f else .50f),Arrangement.spacedBy(8.dp),Alignment.CenterVertically) {
         if (password) Icon(R.Lock,null,Modifier.size(16.dp),colors.onSurfaceVariant)
@@ -265,11 +287,17 @@ internal fun CodaMenu(expanded: Boolean, onDismissRequest: () -> Unit, modifier:
                       offset: DpOffset = DpOffset.Zero, content: @Composable ColumnScope.() -> Unit) {
     // Compose Desktop sends preview keys to the owner window before the popup.
     // Dismiss this layer without forwarding Escape/shortcuts to its player or sheet.
-    if (expanded) ModalGate.Enter(onDismissRequest)
+    // On low-power and raster paths keep small dropdowns opaque. A second
+    // window-sized recording is not worth it for a short list of choices.
+    val refract = expanded && LocalGlassTier.current == GlassTier.Full
+    if (expanded) ModalGate.Enter(onDismissRequest, backdrop = refract)
     val light = colors.surface.luminance() > .5f
-    DropdownMenu(expanded,onDismissRequest,modifier.widthIn(min = 148.dp,max = 396.dp),offset,
-        shape = RoundedCornerShape(18.dp),
-        containerColor = lerp(colors.surface, colors.surfaceVariant, if (light) .22f else .64f).copy(.97f),
+    val shape = RoundedCornerShape(18.dp)
+    val glass = refract && LocalPanelGlass.current.layer != null
+    val fill = if (glass) Modifier.glassFill(LocalPanelGlass.current, GlassRole.Menu, shape) else Modifier
+    DropdownMenu(expanded,onDismissRequest,modifier.widthIn(min = 148.dp,max = 396.dp).then(fill),offset,
+        shape = shape,
+        containerColor = if (glass) Color.Transparent else lerp(colors.surface, colors.surfaceVariant, if (light) .22f else .64f),
         tonalElevation = 0.dp, shadowElevation = 12.dp,
         border = BorderStroke(1.dp, colors.onSurface.copy(if (light) .12f else .18f))) {
         // The menu owns a separate surface, including its own control hints.
@@ -289,16 +317,19 @@ internal fun Segments(labels: List<String>, current: Int, modifier: Modifier = M
             val hover by source.collectIsHoveredAsState()
             val focus by source.collectIsFocusedAsState()
             val corner = RoundedCornerShape(6.dp)
-            val bg by animateColorAsState(when {
-                chosen -> if (colors.surface.luminance() > .5f) Color.White else colors.onSurface.copy(.18f)
+            val dark = colors.surface.luminance() <= .5f
+            val bg by detailColor(when {
+                chosen -> if (dark) colors.onSurface.copy(.18f) else Color.White
                 hover -> colors.onSurface.copy(.055f)
                 else -> Color.Transparent
-            }, tween(130))
+            })
+            val rim = if (chosen && LocalGlassTier.current != GlassTier.Off)
+                Modifier.glassEdge(corner, dark, raised = false) else Modifier
             if (index != 0) Box(Modifier.width(1.dp).height(13.dp)
                 .background(if (chosen || current == index - 1) Color.Transparent else colors.onSurface.copy(.13f)))
             Box((if (equalWidths) Modifier.weight(1f) else Modifier)
                 .then(if (chosen) Modifier.shadow(2.dp, corner) else Modifier)
-                .clip(corner).background(bg).then(hand)
+                .clip(corner).drawBehind { drawRect(bg) }.then(rim).then(hand)
                 .focusRing(focus, corner)
                 .selectable(chosen, source, indication = null, role = Role.Tab) { if (!chosen) onChange(index) }
                 .heightIn(min = if (equalWidths) 28.dp else 25.dp)

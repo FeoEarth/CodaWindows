@@ -4,6 +4,7 @@
 package coda.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -13,7 +14,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
@@ -78,8 +82,19 @@ private val type = Typography(
 
 internal val LocalInputSession = staticCompositionLocalOf<Session?> { null }
 
+private val LocalDetailMotion = compositionLocalOf { true }
 internal val detailMotion: Boolean
-    @Composable get() = LocalInputSession.current?.let { it.clientAnimations && !it.highContrast && !it.background } ?: true
+    @Composable get() = LocalDetailMotion.current
+
+// Material's popup and selector transitions use the theme's motion specs.
+private object InstantMotion : MotionScheme {
+    override fun <T> defaultSpatialSpec() = snap<T>()
+    override fun <T> fastSpatialSpec() = snap<T>()
+    override fun <T> slowSpatialSpec() = snap<T>()
+    override fun <T> defaultEffectsSpec() = snap<T>()
+    override fun <T> fastEffectsSpec() = snap<T>()
+    override fun <T> slowEffectsSpec() = snap<T>()
+}
 
 // Read the returned state inside drawing or graphicsLayer to keep frames out of composition.
 @Composable
@@ -102,18 +117,19 @@ internal fun detailProgress(target: Float, duration: Int = 140): State<Float> {
 
 @Composable internal fun CodaTheme(dark: Boolean, session: Session, content: @Composable () -> Unit) {
     val scheme = if (dark) night else day
-    MaterialTheme(colorScheme = scheme, typography = type) {
-        val scroll = remember(scheme) {
+    val motion = session.motionEnabled
+    MaterialTheme(colorScheme = scheme, typography = type,
+        motionScheme = if (motion) MaterialTheme.motionScheme else InstantMotion) {
+        val scroll = remember(scheme, motion) {
             ScrollbarStyle(minimalHeight = 20.dp,thickness = 6.dp,shape = CircleShape,
-                hoverDurationMillis = 130,unhoverColor = scheme.onSurface.copy(.085f),
+                hoverDurationMillis = if (motion) 130 else 0,unhoverColor = scheme.onSurface.copy(.085f),
                 hoverColor = scheme.onSurface.copy(.40f))
         }
         CompositionLocalProvider(LocalScrollbarStyle provides scroll, LocalInputSession provides session,
-            LocalContentColor provides scheme.onSurface,content = content)
+            LocalDetailMotion provides session.animateUi, LocalContentColor provides scheme.onSurface,content = content)
     }
 }
 
-internal val LocalChromeGlass = compositionLocalOf { true }
 internal val LocalAccelerated = compositionLocalOf { false }
 
 internal fun GraphicsApi.accelerated() = when (this) {
@@ -156,50 +172,45 @@ internal fun Modifier.glassBackdrop(state: HazeState, material: HazeStyle): Modi
     return hazeEffect(state, material) { inputScale = HazeInputScale.Fixed(scale) }
 }
 
-/** The source is the scrolling page alone. Sampling the bar or a second translucent
- * bar causes feedback on resize. The fallback remains opaque without blur. */
-@Composable internal fun Session.GlassCapsule(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+@Composable
+internal fun Session.GlassCapsule(modifier: Modifier = Modifier, role: GlassRole = GlassRole.Toolbar,
+                                  content: @Composable () -> Unit) {
+    val scene = LocalChromeGlass.current
     val dark = colors.background.luminance() < .4f
-    val palette = colors
-    val face = if (dark) Color.Black.copy(.14f) else Color.White.copy(.10f)
-    val material = remember(dark, palette) {
-        HazeStyle(palette.background, HazeTint(palette.surface.copy(if (dark) .60f else .56f)),
-            18.dp, 0f, HazeTint(palette.surface))
-    }
-    val stroke = remember(dark) { Brush.linearGradient(listOf(
-        Color.White.copy(if (dark) .28f else .58f), Color.White.copy(if (dark) .04f else .10f),
-        Color.Black.copy(if (dark) .14f else .09f), Color.White.copy(if (dark) .14f else .30f))) }
-    val lighting = remember(dark) { Brush.linearGradient(listOf(
-        Color.White.copy(if (dark) .07f else .18f), Color.White.copy(.01f), Color.Black.copy(if (dark) .06f else .02f))) }
-    val glowStops = remember(dark) { listOf(Color.White.copy(if (dark) .16f else .30f), Color.Transparent) }
     var focused by remember { mutableStateOf(false) }
+    val interactive = detailMotion && scene.tier != GlassTier.Off && scene.tier != GlassTier.Still
     var point by remember { mutableStateOf(Offset.Zero) }
-    var hover by remember { mutableStateOf(false) }
-    val glow = detailProgress(if (hover) 1f else 0f, 150)
-    val glass = if (LocalChromeGlass.current && showGlass && !pageScrolling) Modifier.glassBackdrop(haze, material).background(face).background(lighting)
-        else Modifier.background(palette.surface)
-    // The blurred fill is its own layer. Playhead ticks and the pointer glow
-    // repaint above that layer and do not sample the scrolling page again.
-    // The glow stays behind the controls, matching the previous behind-draw.
-    Box(modifier.shadow(if (dark) 3.dp else 4.dp, CircleShape, clip = false,
-            ambientColor = Color.Black.copy(.26f), spotColor = Color.Black.copy(.32f))
-        .clip(CircleShape).border(1.dp, stroke, CircleShape)
-        .focusRing(focused, group = true).onFocusChanged { focused = it.hasFocus }.focusGroup()
-        .onPointerEvent(PointerEventType.Move) {
-            val next = it.changes.firstOrNull()?.position ?: return@onPointerEvent
-            if (!hover || (point - next).getDistance() >= 8f) point = next
-            hover = true
-        }.onPointerEvent(PointerEventType.Exit) { hover = false },
-        contentAlignment = Alignment.Center) {
-        Box(Modifier.matchParentSize().graphicsLayer { clip = false }.then(glass))
-        Box(Modifier.matchParentSize().graphicsLayer { clip = false }.drawWithCache {
-            val radius = maxOf(44.dp.toPx(), minOf(size.maxDimension, 260.dp.toPx()) * .55f)
-            val brush = Brush.radialGradient(glowStops, point, radius)
-            onDrawBehind {
-                val amount = glow.value
-                if (amount > .001f && showGlass) drawRect(brush, alpha = amount)
-            }
-        })
+    var hover by remember(interactive) { mutableStateOf(false) }
+    val light = if (!interactive) Modifier else Modifier.onPointerEvent(PointerEventType.Move) {
+        val next = it.changes.firstOrNull()?.position ?: return@onPointerEvent
+        if (!hover || (point - next).getDistanceSquared() >= 16f) point = next
+        hover = true
+    }.onPointerEvent(PointerEventType.Exit) { hover = false }
+    Box(modifier.shadow(if (dark) 4.dp else 5.dp, CircleShape, clip = false,
+        ambientColor = Color.Black.copy(.22f), spotColor = Color.Black.copy(.29f))
+        .clip(CircleShape).focusRing(focused, group = true).onFocusChanged { focused = it.hasFocus }
+        .focusGroup().then(light), contentAlignment = Alignment.Center) {
+        GlassFace(Modifier.matchParentSize().graphicsLayer(), scene, role, CircleShape)
+        if (interactive) {
+            val glow = detailProgress(if (hover) 1f else 0f, 150)
+            Box(Modifier.matchParentSize().graphicsLayer().drawWithCache {
+                val radius = maxOf(44.dp.toPx(), minOf(size.maxDimension, 260.dp.toPx()) * .55f)
+                val brush = Brush.radialGradient(listOf(Color.White, Color.Transparent), Offset.Zero, radius)
+                val edge = Stroke(2.5.dp.toPx())
+                val corners = CornerRadius(size.minDimension / 2f)
+                onDrawBehind {
+                    val amount = glow.value
+                    if (amount > .001f) {
+                        // Move the cached shader, keeping the shape stationary.
+                        val center = point
+                        translate(center.x, center.y) {
+                            drawRect(brush, -center, size, alpha = amount * if (dark) .13f else .30f)
+                            drawRoundRect(brush, -center, size, corners, alpha = amount * .62f, style = edge)
+                        }
+                    }
+                }
+            })
+        }
         content()
     }
 }

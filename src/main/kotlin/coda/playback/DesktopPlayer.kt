@@ -142,7 +142,7 @@ class DesktopPlayer internal constructor(
                 report("playback.queue.save.failed", failure)
                 // A normal submit would schedule another save, looping on persistent IO errors.
                 submit(save = false) {
-                    p = p.copy(error = "无法保存播放队列")
+                    p = p.copy(accessHelp = null, error = "无法保存播放队列")
                 }
             }
         }
@@ -208,7 +208,7 @@ class DesktopPlayer internal constructor(
     @Volatile internal var underruns = 0L
         private set
     @Volatile private var nearUnderruns = 0L
-    internal val outputWarnings get() = underruns + nearUnderruns
+    override val outputWarnings get() = underruns + nearUnderruns
     @Volatile internal var outputBuffer = OutputBuffer.Interactive
         set(value) {
             if (value == field) return
@@ -489,10 +489,10 @@ class DesktopPlayer internal constructor(
         p = p.copy(loading = false, switching = false, mixPercent = null, mixTarget = null, mixStatus = "")
     }
 
-    private fun stop(reason: String? = null) {
+    private fun stop(reason: String? = null, help: AccessHelp? = null) {
         if (reason != null) report("playback.error")
         dispose(cancel = false)
-        p = p.copy(playing = false, error = reason)
+        p = p.copy(playing = false, error = reason, accessHelp = help)
         publish()
     }
 
@@ -517,7 +517,7 @@ class DesktopPlayer internal constructor(
         val duration = p.durationMs.takeIf { item.id == p.currentId && it > 0 }
             ?: stream?.durationMs?.takeIf { it > 0 } ?: item.song.durationMs
         p = p.copy(currentId = item.id, selection = selectionFor(item), positionMs = at, durationMs = duration,
-            playing = play, loading = play, format = "", resolvedProvider = "", resolvedQuality = "", resolvedPin = "", decodedDurationMs = 0, preview = false, error = null)
+            playing = play, loading = play, format = "", resolvedProvider = "", resolvedQuality = "", resolvedPin = "", decodedDurationMs = 0, preview = false, error = null, accessHelp = null)
         if (play) attach(existing ?: deck(item, at, stream, refresh = refresh, excluded = excluded))
         else existing?.cancel()
         publish()
@@ -634,7 +634,7 @@ class DesktopPlayer internal constructor(
         }
         dispose()
         waitingForRadio = true
-        p = p.copy(playing = true, loading = true, error = null)
+        p = p.copy(playing = true, loading = true, error = null, accessHelp = null)
         publish()
         return true
     }
@@ -673,7 +673,7 @@ class DesktopPlayer internal constructor(
         val slots = HashSet.newHashSet<String>(queue.size)
         if (item == null || queue.any { !slots.add(it.id) }) {
             report("playback.queue.invalid")
-            p = p.copy(error = "无法接续无效播放队列")
+            p = p.copy(accessHelp = null, error = "无法接续无效播放队列")
             return@submit
         }
         downloadSlots.clear()
@@ -790,7 +790,7 @@ class DesktopPlayer internal constructor(
         downloadSlots.clear()
         ordered = emptyList()
         p = p.copy(queue = ordered, radioSource = null, currentId = null, positionMs = 0, durationMs = 0,
-            playing = false, selection = Selection(), format = "", resolvedProvider = "", resolvedQuality = "", resolvedPin = "", decodedDurationMs = 0, preview = false, sleepUntilMs = null, sleepAtEnd = false, error = null)
+            playing = false, selection = Selection(), format = "", resolvedProvider = "", resolvedQuality = "", resolvedPin = "", decodedDurationMs = 0, preview = false, sleepUntilMs = null, sleepAtEnd = false, error = null, accessHelp = null)
     }
     override fun clear() = submit { emptyQueue() }
 
@@ -834,7 +834,7 @@ class DesktopPlayer internal constructor(
     private fun advanceOffline(afterFailure: Boolean = false) {
         if (!afterFailure) failedSlots.clear()
         dispose()
-        p = p.copy(playing = true, loading = true, error = null)
+        p = p.copy(playing = true, loading = true, error = null, accessHelp = null)
         val snapshot = p
         val selections = downloadSlots.toMap()
         val failed = if (afterFailure) failedSlots.toSet() else emptySet()
@@ -895,7 +895,7 @@ class DesktopPlayer internal constructor(
             load(item, if (p.durationMs > 0 && p.positionMs >= p.durationMs) 0 else p.positionMs)
         } else {
             activeTrace?.event("playback.resume", debug = true)
-            p = p.copy(playing = true, loading = true, error = null)
+            p = p.copy(playing = true, loading = true, error = null, accessHelp = null)
         }
     }
 
@@ -976,7 +976,7 @@ class DesktopPlayer internal constructor(
             val stream = mixer?.primary?.takeIf { it.item == item && !it.failed }?.source
             dispose()
             route.value = AudioRoute(mode)
-            p = p.copy(loading = p.playing, error = null)
+            p = p.copy(loading = p.playing, error = null, accessHelp = null)
             if (p.playing) attach(deck(item, p.positionMs, stream))
         } else route.value = AudioRoute(mode)
         scope.launch { refreshMeter() }
@@ -1030,7 +1030,7 @@ class DesktopPlayer internal constructor(
         running = false
         readySince = 0L
         candidate = deck(item, p.positionMs, selection = selection, switching = true)
-        p = p.copy(loading = true, switching = true, error = null)
+        p = p.copy(loading = true, switching = true, error = null, accessHelp = null)
     }
 
     private fun switching(d: Deck) {
@@ -1038,7 +1038,8 @@ class DesktopPlayer internal constructor(
             candidate = null
             d.cancel()
             d.trace?.event("playback.switch.rollback") ?: report("playback.switch.rollback")
-            p = p.copy(loading = p.playing && !drained, switching = false, error = "切换失败，已保留原音源和音质")
+            p = p.copy(loading = p.playing && !drained, switching = false, error = "切换失败，已保留原音源和音质",
+                accessHelp = d.accessHelp)
             if (mixer == null && p.playing) attach(deck(d.item, p.positionMs))
             publish()
         } else if (d.ready) {
@@ -1118,7 +1119,7 @@ class DesktopPlayer internal constructor(
     // Coda PlayerService.handleUnplayable. A failure is not a natural repeat.
     // Bound an all-broken playlist by both the original slots and the five-song limit.
     private fun skipFailed(deck: Deck): Boolean {
-        // A lookup timeout or missing catalog can affect the entire queue.
+        // Missing grants, a missing catalog or a timeout can affect the entire queue.
         if (!p.playing || p.sleepAtEnd || deck.selection != Selection() || deck.keepCurrentSlot) return false
         failedSlots.add(deck.item.id)
         if (failedSlots.size >= MAX_FAILED_SLOTS) return false
@@ -1154,7 +1155,7 @@ class DesktopPlayer internal constructor(
             } else if (canRecover(a)) {
                 report("playback.source.refresh")
                 load(a.item, a.position, refresh = true)
-            } else if (!skipFailed(a)) stop(a.failureHint)
+            } else if (!skipFailed(a)) stop(a.failureHint, a.accessHelp)
             return
         }
         val next = if (p.sleepAtEnd) null else p.nextItem(a.item.id, true)

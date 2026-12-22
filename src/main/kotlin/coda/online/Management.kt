@@ -131,7 +131,8 @@ internal fun installationProblem(error: Throwable): String {
     }
 }
 
-private fun review(page: PackageReviewInfo) = PackageReview(listOf(page)).await().getValue(page.manifest.id)
+private fun review(page: PackageReviewInfo, guide: AccessIssue? = null) =
+    PackageReview(listOf(page),guide).await().getValue(page.manifest.id)
 
 internal fun PluginIndex.offers() = entries.map { Offer(it.id, it.name, it.version, if (it.compatible) it.description.orEmpty() else "宿主版本不兼容") }
 
@@ -205,24 +206,71 @@ internal class Management(
         return installed
     }
 
+    private class PendingScript(val label: String, val position: Int, val script: PreparedLx)
+
+    private fun PluginTrace.confirmScripts(
+        items: List<PendingScript>, completed: MutableList<String>, errors: MutableList<String>, single: Boolean = false,
+    ) {
+        if (items.isEmpty()) return
+        val decisions = if (items.size == 1 || approve != null) null else step(PluginStep.Review) {
+            LxBatchReview(items.map { it.script.page }).await().also { choices ->
+                require(choices.isNotEmpty() && choices.keys.all { it in items.indices })
+            }
+        }
+        for ((index, item) in items.withIndex()) {
+            checkActive()
+            val choice = decisions?.get(index)
+            if (decisions != null && choice == null) continue
+            val page = item.script.page
+            try {
+                val mode = step(PluginStep.Script, item.position) {
+                    if (choice == null) gate.lx.reviewOne(item.script) else item.script.commit(choice)
+                }
+                val status = when {
+                    mode == LxAccessMode.Offline -> "已保存，未授权联网"
+                    page.editing -> "已保存权限"
+                    !page.enabled -> "已导入，未启用"
+                    else -> "已导入并启用"
+                }
+                completed += "${item.label} · LX 音源$status"
+            } catch (failure: Exception) {
+                if (failure.pluginCancelled() || single) throw failure
+                errors += "${item.label} · " + installationProblem(failure)
+            }
+        }
+    }
+
     private fun checkActive() {
         if (Thread.currentThread().isInterrupted) throw CancellationException("已取消插件操作")
     }
 
-    private fun PluginTrace.inspectLink(url: String, position: Int): PluginImport {
+    // Only manual links in this call may share a one-time approval. Downloads
+    // still check each redirect against the original link's own origin.
+    private fun PluginTrace.reviewHttpLinks(links: List<String>): Set<String> {
+        if (approve != null || links.size !in 2..PLUGIN_BATCH_LIMIT) return emptySet()
+        val origins = links.mapNotNull { link ->
+            if (!link.startsWith("http://", ignoreCase = true)) return@mapNotNull null
+            runCatching { lxOrigin(manualImportUrl(link)) }.getOrNull()
+        }
+        if (origins.size < 2) return emptySet()
+        step(PluginStep.Review) { HttpImportReview(origins).await() }
+        return origins.toSet()
+    }
+
+    private fun PluginTrace.inspectLink(url: String, position: Int, reviewed: Set<String>): PluginImport {
         if (approve != null) return packages.inspectUrl(url, transfer(position))
         return packages.inspectManualUrl(url, transfer(position)) { origin ->
-            step(PluginStep.Review, position) { HttpImportReview(origin).await() }
+            if (origin !in reviewed) step(PluginStep.Review, position) { HttpImportReview(listOf(origin)).await() }
         }
     }
 
-    private fun PluginTrace.inspect(pathOrUrl: String, position: Int): PluginImport {
+    private fun PluginTrace.inspect(pathOrUrl: String, position: Int, reviewed: Set<String>): PluginImport {
         val file = File(pathOrUrl)
         // Pickers return absolute paths. Open them directly even if a preliminary
         // attribute lookup fails (e.g. a cloud placeholder or a moved file).
         return if (file.isAbsolute || file.isFile) step(PluginStep.File, position) {
             Files.newInputStream(file.toPath()).use { packages.inspect(it, file.name) }
-        } else step(PluginStep.Url, position) { inspectLink(pathOrUrl, position) }
+        } else step(PluginStep.Url, position) { inspectLink(pathOrUrl, position, reviewed) }
     }
 
     private fun PluginTrace.choose(index: PluginIndex, position: Int, limit: Int): List<PluginIndexEntry> {
@@ -243,6 +291,7 @@ internal class Management(
     private fun PluginTrace.batch(input: List<Pair<String, (Int) -> PluginImport?>>, updating: Boolean = false): Boolean {
         require(input.size in 1..PLUGIN_BATCH_LIMIT) { "每批可处理 1 至 ${PLUGIN_BATCH_LIMIT} 个插件" }
         val items = mutableListOf<StagedPlugin>()
+        val scripts = mutableListOf<PendingScript>()
         val positions = mutableMapOf<StagedPlugin, Int>()
         val errors = mutableListOf<String>()
         val completed = mutableListOf<String>()
@@ -282,15 +331,12 @@ internal class Management(
                             }
                         }
                         is PluginImport.Lx -> {
-                            val mode = step(PluginStep.Script, position) {
-                                gate.lx.install(imported.script,imported.origin,imported.enabled)
+                            val script = step(PluginStep.Script, position) {
+                                if (scripts.size == CustomSourceScript.MAX_SAVED) throw LxInstallFailure(LxIssue.Full)
+                                gate.lx.prepareImport(imported.script,imported.origin,imported.enabled)
                             }
-                            val status = when {
-                                mode == LxAccessMode.Offline -> "已保存，未授权联网"
-                                !imported.enabled -> "已导入，未启用"
-                                else -> "已导入并启用"
-                            }
-                            completed += "$label · LX 音源$status"
+                            if (scripts.any { it.script.id == script.id }) throw LxInstallFailure(LxIssue.Duplicate)
+                            scripts += PendingScript(label, position, script)
                         }
                         null -> Unit
                     }
@@ -300,6 +346,7 @@ internal class Management(
                 }
             }
             if (updating && items.isEmpty() && errors.isEmpty()) return false
+            confirmScripts(scripts, completed, errors, single = input.size == 1)
             completed += confirm(items, positions, errors)
             if (errors.isNotEmpty() && completed.isNotEmpty())
                 gate.log?.record("plugins.batch.partial", operation = operationId, count = errors.size)
@@ -336,18 +383,21 @@ internal class Management(
 
     override suspend fun install(pathOrUrl: String) = installBatch(listOf(pathOrUrl))
     override suspend fun installBatch(paths: List<String>): Unit = transaction(catalogOnlyIfUnchanged = true) {
-        batch(paths.distinct().mapIndexed { i, path -> "第 ${i + 1} 项" to { position: Int -> inspect(path, position) } })
+        val unique = paths.distinct()
+        val reviewed = reviewHttpLinks(unique)
+        batch(unique.mapIndexed { i, path -> "第 ${i + 1} 项" to { position: Int -> inspect(path, position, reviewed) } })
     }
 
     override suspend fun importLxClipboard(text: String): Unit = transaction(catalogOnlyIfUnchanged = true) {
         val rows = step(PluginStep.Clipboard) { parseLxClipboard(text, manual = approve == null) }
             .distinctBy { if (it is LxClipboardItem.Link) it.url else it }
+        val reviewed = reviewHttpLinks(rows.filterIsInstance<LxClipboardItem.Link>().map { it.url })
         batch(rows.mapIndexed { i, row ->
             "第 ${i+1} 项" to { position: Int ->
                 when (row) {
                     is LxClipboardItem.Script -> PluginImport.Lx(row.text, row.origin, row.enabled)
                     is LxClipboardItem.Link -> step(PluginStep.Url, position) {
-                        inspectLink(row.url, position)
+                        inspectLink(row.url, position, reviewed)
                     }
                 }
             }
@@ -456,16 +506,51 @@ internal class Management(
     override fun clearPluginLog(id: String) = host.clearPluginLog(id)
     override suspend fun clearData(id: String) = transaction("clear-data") { host.clearData(id) }
 
-    override suspend fun permissions(id: String) = transaction("permissions") {
+    override suspend fun permissions(id: String, guide: AccessIssue?) = transaction("permissions") {
         if (gate.lx.owns(id)) gate.lx.review(id) else {
             val existing = installed(id)
             val grants = approve?.invoke(existing.manifest, existing.signedBy, existing.grants) ?: review(
-                packageReviewInfo(existing.manifest, existing.signedBy, existing, host.list(), false)).grants
+                packageReviewInfo(existing.manifest, existing.signedBy, existing, host.list(), false),
+                guide.takeIf { existing.approved }).grants
             synchronized(host) {
                 check(installed(id) === existing) { "插件已变更，请重试" }
                 host.grants(id, grants)
             }
         }
+    }
+
+    override suspend fun permissionsBatch(ids: List<String>) = transaction("permissions") {
+        require(ids.size >= 2 && ids.distinct().size == ids.size)
+        val completed = mutableListOf<String>()
+        val errors = mutableListOf<String>()
+        if (ids.all(gate.lx::owns)) {
+            val scripts = ids.mapIndexed { i, id -> PendingScript("第 ${i + 1} 项", i + 1, gate.lx.prepareEdit(id)) }
+            confirmScripts(scripts, completed, errors)
+        } else {
+            val snapshot = host.list()
+            val records = ids.map { id -> snapshot.single { it.id == id } }
+            val pages = records.map { packageReviewInfo(it.manifest, it.signedBy, it, snapshot, false) }
+            val decisions = PackageReview(pages).await()
+            require(decisions.isNotEmpty() && ids.containsAll(decisions.keys))
+            synchronized(host) {
+                val chosen = records.filter { it.id in decisions }
+                check(chosen.all { installed(it.id) === it }) { "插件或账号已变更，请重试" }
+                for (record in chosen) {
+                    checkActive()
+                    val grants = decisions.getValue(record.id).grants
+                    try {
+                        grants.validate(record.manifest)
+                        if (!record.approved || record.grants != grants) host.grants(record.id, grants)
+                        completed += "${record.id} · 已保存权限"
+                    } catch (failure: Exception) {
+                        if (failure.pluginCancelled()) throw failure
+                        errors += "${record.id} · " + installationProblem(failure)
+                    }
+                }
+            }
+        }
+        if (errors.isNotEmpty()) InstallSummary(completed, errors).await()
+        completed.size
     }
 
     override suspend fun service(id: String, key: String, endpoint: String, token: String) = transaction("service") {

@@ -13,7 +13,6 @@ import androidx.compose.ui.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.draw.*
-import dev.chrisbanes.haze.*
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -45,38 +44,30 @@ internal class PopoverPosition(private val edge: Int, private val above: Boolean
     }
 }
 
-// A separate source keeps the app bar blur and modal backdrop independent.
-// Only the small clipped area of the overlay receives the blur.
+// The panel samples the composed main window, outside all overlays.
 @Composable
-internal fun Modifier.floatingPanel(radius: Dp, elevation: Dp): Modifier {
-    val session = LocalInputSession.current
-    val palette = colors
-    val dark = palette.surface.luminance() < .4f
+internal fun FloatingPanel(modifier: Modifier, radius: Dp, elevation: Dp, content: @Composable () -> Unit) {
     val shape = RoundedCornerShape(radius)
-    val material = remember(palette) {
-        HazeStyle(palette.background, HazeTint(palette.surface.copy(if (dark) .74f else .82f)),
-            32.dp, 0f, HazeTint(palette.surface))
+    val role = if (elevation >= 20.dp) GlassRole.Panel else GlassRole.Menu
+    // The overlay's scrollable body must never be part of its optical layer.
+    Surface(modifier.shadow(elevation, shape, clip = false, ambientColor = Color.Black.copy(.30f),
+        spotColor = Color.Black.copy(.42f)), shape, Color.Transparent, contentColor = colors.onSurface) {
+        Box(propagateMinConstraints = true) {
+            GlassFace(Modifier.matchParentSize().graphicsLayer(), LocalPanelGlass.current, role, shape)
+            content()
+        }
     }
-    val rim = remember(dark) {
-        Brush.linearGradient(listOf(Color.White.copy(if (dark) .29f else .92f),
-            Color.White.copy(if (dark) .075f else .32f), Color.Black.copy(if (dark) .22f else .09f),
-            Color.White.copy(if (dark) .15f else .52f)))
-    }
-    val light = remember(dark) {
-        Brush.verticalGradient(listOf(Color.White.copy(if (dark) .07f else .25f),
-            Color.Transparent, Color.Black.copy(if (dark) .04f else .018f)))
-    }
-    val fill = if (session != null && session.blur)
-        Modifier.glassBackdrop(session.modalBackdrop, material).background(light)
-    else Modifier.background(palette.surface)
-    return shadow(elevation, shape, clip = false, ambientColor = Color.Black.copy(.30f),
-        spotColor = Color.Black.copy(.42f)).clip(shape).then(fill).border(1.dp, rim, shape)
 }
 
 @Composable
 internal fun Modifier.presentLayer(above: Boolean? = null): Modifier {
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(progress) { progress.animateTo(1f,spring(dampingRatio = .86f, stiffness = 620f)) }
+    val motion = detailMotion
+    val progress = remember { Animatable(if (motion) 0f else 1f) }
+    LaunchedEffect(progress, motion) {
+        if (!motion) progress.snapTo(1f)
+        else if (progress.value != 1f) progress.animateTo(1f, spring(dampingRatio = .86f, stiffness = 620f))
+    }
+    if (!motion) return this
     return graphicsLayer {
         val t = progress.value
         alpha = (t * 1.45f).coerceIn(0f,1f)
@@ -94,10 +85,10 @@ internal fun Modifier.presentLayer(above: Boolean? = null): Modifier {
 internal fun CodaPopover(width: Dp, dismiss: () -> Unit, above: Boolean = true, radius: Dp = 20.dp,
                          maxHeight: Dp = 420.dp, navigateRows: Boolean = true, content: @Composable () -> Unit) {
     val edge = with(LocalDensity.current) { 6.dp.roundToPx() }
-    ModalGate.Enter(dismiss, backdrop = true)
+    ModalGate.Enter(dismiss, backdrop = LocalGlassTier.current != GlassTier.Off)
     Popup(remember(edge, above) { PopoverPosition(edge, above) },dismiss,PopupProperties(focusable = true)) {
         val focus = LocalFocusManager.current
-        Surface(Modifier.width(width).heightIn(max = maxHeight).presentLayer(above).floatingPanel(radius, 10.dp)
+        FloatingPanel(Modifier.width(width).heightIn(max = maxHeight).presentLayer(above)
             .onPreviewKeyEvent(ModalGate::handle).onPreviewKeyEvent {
                 if (!navigateRows || it.type != KeyEventType.KeyDown) false
                 else when (it.key) {
@@ -105,6 +96,6 @@ internal fun CodaPopover(width: Dp, dismiss: () -> Unit, above: Boolean = true, 
                     Key.DirectionDown -> focus.moveFocus(FocusDirection.Next)
                     else -> false
                 }
-            }, RoundedCornerShape(radius),Color.Transparent,contentColor = colors.onSurface,content = content)
+            }, radius, 10.dp, content)
     }
 }

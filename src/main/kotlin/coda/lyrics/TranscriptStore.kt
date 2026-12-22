@@ -40,9 +40,10 @@ internal class LyricResults(val target: LyricTarget, val source: String, val own
 internal class TranscriptStore(
     private val player: Player, private val gate: LyricProviders, private val catalog: Catalog,
     private val prefs: Preferences, private val library: Library, directory: File,
+    storage: coda.library.StoragePaths? = null,
 ) : LyricControls {
-    private val disk = Documents(directory)
-    private val amll by lazy { AmllLyrics(AmllStorage.forCache(directory)) }
+    private val disk = Documents(directory,storage)
+    private val amll by lazy { AmllLyrics(AmllStorage.forCache(directory,storage?.managed(coda.library.StorageArea.Lyrics))) }
     private val mutable = MutableStateFlow(Transcript())
     override val state = mutable.asStateFlow()
     private val revision = MutableStateFlow(0L)

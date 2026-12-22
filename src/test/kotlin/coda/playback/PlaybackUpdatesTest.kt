@@ -30,6 +30,7 @@ class PlaybackUpdatesTest {
             p.copy(sleepUntilMs = 1234), p.copy(error = "e"), p.copy(radioSource = "r"), p.copy(sleepAtEnd = true),
             p.copy(resolvedProvider = "p"), p.copy(resolvedQuality = "q"), p.copy(decodedDurationMs = 4500),
             p.copy(switching = true), p.copy(resolvedPin = "version"), p.copy(preview = true),
+            p.copy(accessHelp = coda.core.AccessHelp(coda.core.AccessIssue.Plugin, "platform")),
         )
         // A new constructor property needs a case here and a decision in the comparator.
         assertEquals(Playback::class.java.declaredFields.count { !Modifier.isStatic(it.modifiers) }, changes.size + 1)

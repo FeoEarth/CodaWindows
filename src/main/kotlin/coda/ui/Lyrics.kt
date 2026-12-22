@@ -347,7 +347,7 @@ internal fun Session.LyricPane(playback: Playback, split: Boolean = false) {
     val software = !LocalAccelerated.current
     val quality = graphics.quality
     val economical = quality == FluidQuality.Low
-    val allowBlur = !contrast && blur && full && !economical && quality != FluidQuality.Off
+    val allowBlur = !contrast && graphics.glass.playerBackground && full && !economical && quality != FluidQuality.Off
     var browsing by remember(state, lines) { mutableStateOf(false) }
     var press by remember(state, lines) { mutableStateOf<LyricPress?>(null) }
     LaunchedEffect(press) {

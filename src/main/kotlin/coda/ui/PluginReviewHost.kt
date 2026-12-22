@@ -32,7 +32,7 @@ internal fun reviewLabel(text: String) = text.take(160).filterNot {
 }
 
 @Composable
-internal fun PluginReviewHost() {
+internal fun PluginReviewHost(defaults: Set<ImportDefault>) {
     DisposableEffect(Unit) {
         pluginInteractions.start()
         onDispose { pluginInteractions.stop() }
@@ -41,15 +41,21 @@ internal fun PluginReviewHost() {
     val request = active ?: return
     key(request) {
         when (request) {
-            is PackageReview -> ReviewPackages(request)
+            is PackageReview -> ReviewPackages(request, defaults)
             is PluginIndexReview -> ReviewIndex(request)
-            is LxReview -> ReviewLx(request)
+            is LxReview -> ReviewLx(request, defaults)
+            is LxBatchReview -> ReviewLxBatch(request, defaults)
             is LxAddressReview -> ReviewLxAddress(request)
             is ServiceReview -> ReviewService(request)
-            is HttpImportReview -> ReviewDialog(request, "通过明文 HTTP 读取？", R.Warning, "仅本次读取",
+            is HttpImportReview -> ReviewDialog(request, "通过明文 HTTP 读取？", R.Warning,
+                if (request.count > 1) "允许本次 ${request.count} 条" else "仅本次读取",
                 { request.accept(Unit) }, height = 380) {
-                ReviewGroup("下载地址") { ReviewText(request.origin, emphasized = true) }
                 ReviewWarning("链接、查询参数和下载的代码可能被窃听或篡改。请优先使用 HTTPS，勿在链接中携带凭据。")
+                ReviewGroup("下载地址") {
+                    request.addresses.forEach { (origin, count) ->
+                        ReviewText(if (count > 1) "$origin · $count 条" else origin, emphasized = true)
+                    }
+                }
                 ReviewText("仅允许本次读取插件包或 LX 脚本。安装前仍需核对内容、来源和权限。")
             }
             is BrowserReview -> ReviewDialog(request,"打开系统浏览器",Icons.AutoMirrored.Rounded.OpenInNew,"允许打开",

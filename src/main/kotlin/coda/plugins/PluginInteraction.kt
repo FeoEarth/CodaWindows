@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package coda.plugins
 
+import coda.core.AccessIssue
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.awt.EventQueue
@@ -16,7 +17,10 @@ internal sealed class PluginInteraction<T> {
     fun await(): T = pluginInteractions.await(this)
 }
 
-internal class PackageReview(pages: List<PackageReviewInfo>) : PluginInteraction<Map<String, PackageDecision>>() {
+internal class PackageReview @JvmOverloads constructor(
+    pages: List<PackageReviewInfo>,
+    val guide: AccessIssue? = null,
+) : PluginInteraction<Map<String, PackageDecision>>() {
     val pages = pages.toList()
 }
 
@@ -37,7 +41,14 @@ internal class PluginIndexReview(
 
 internal enum class LxAccessMode { Strict, Public, Offline }
 internal class LxAddressReview(val name: String, val origin: String) : PluginInteraction<Boolean>()
-internal class HttpImportReview(val origin: String) : PluginInteraction<Unit>()
+internal class HttpImportReview(origins: List<String>) : PluginInteraction<Unit>() {
+    val addresses = origins.groupingBy { it }.eachCount()
+    val count = origins.size
+    init {
+        require(count in 1..PLUGIN_BATCH_LIMIT)
+        require(addresses.keys.all { it.startsWith("http://") && lxOrigin(manualImportUrl(it)) == it })
+    }
+}
 internal data class LxChoice(
     val hosts: Set<String>, val keepOrigin: Boolean, val automatic: Boolean = false,
     val mode: LxAccessMode = LxAccessMode.Strict, val resetDenied: Boolean = false, val resetApproved: Boolean = false,
@@ -50,8 +61,20 @@ internal class LxReview(
     val editing: Boolean = false, val denied: Set<String> = emptySet(), val approved: Set<String> = emptySet(),
     val offlineStartup: Boolean = false, val askHttp: Boolean = false,
     val httpOrigins: Set<String> = emptySet(),
+    val enabled: Boolean = true,
+    val firstImport: Boolean = false,
 ) : PluginInteraction<LxChoice>() {
     fun validate(raw: String): Set<String> = LxDomainInput(raw).validate()
+}
+
+// The interaction only holds redacted descriptions. A decision identifies one
+// entry in this snapshot, never a mutable index into the live script registry.
+internal class LxBatchReview(pages: List<LxReview>) : PluginInteraction<Map<Int, LxChoice>>() {
+    val pages = pages.toList()
+    init {
+        require(pages.size in 2..CustomSourceScript.MAX_SAVED)
+        require(pages.all { it.editing == pages.first().editing })
+    }
 }
 
 internal class BrowserReview(val name:String,val origin:String) : PluginInteraction<Unit>()

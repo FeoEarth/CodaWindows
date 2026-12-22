@@ -2,6 +2,7 @@
 package coda.library
 
 import coda.core.Download
+import coda.accessHelp
 import coda.core.DownloadStatus.COMPLETE
 import coda.core.DownloadStatus.FAILED
 import coda.core.DownloadStatus.PAUSED
@@ -64,9 +65,16 @@ internal data class DownloadRemoval(val removed: Int, val failed: Set<String>)
 
 private data class DownloadIdentity(val song: String, val installation: String, val selection: Selection)
 
-private fun Task.alreadyAvailable() = when (job.status) {
+private fun Task.alreadyAvailable(root: Path, storage: StoragePaths?) = when (job.status) {
     QUEUED, RUNNING, WAITING -> true
-    COMPLETE -> job.file?.let { Files.exists(Path.of(it)) } == true
+    COMPLETE -> if (storageId != null && !exportable) {
+        // Only a confirmed deletion on the original disk allows replacement.
+        val expected = offlineDirectory(root,storage).resolve("${job.id}.media")
+        require(job.file?.storedPathOrNull() == expected) { "离线音乐路径已变化，已保留原任务" }
+        if (Files.notExists(expected,NOFOLLOW_LINKS)) false
+        else if (Files.isRegularFile(expected,NOFOLLOW_LINKS)) true
+        else throw OfflineStorageUnavailable()
+    } else job.file?.let { Files.exists(Path.of(it)) } == true
     else -> false
 }
 
@@ -125,6 +133,20 @@ internal suspend fun publishDownload(
     }
 }
 
+// The persisted ID can only resolve to a local, verified storage entry. Never
+// accept a path from a task as the location of non-exportable audio.
+internal fun Task.offlineDirectory(root: Path, storage: StoragePaths?, create: Boolean = false): Path {
+    if (storageId != null) return storage?.offline(storageId) ?: throw OfflineStorageUnavailable()
+    val dir = root.resolve("offline")
+    if (create) Files.createDirectories(dir)
+    if (Files.exists(dir, NOFOLLOW_LINKS)) {
+        require(Files.isDirectory(dir,NOFOLLOW_LINKS) && dir.toRealPath() == root.toRealPath().resolve("offline")) {
+            "下载暂存目录已改变"
+        }
+    }
+    return dir
+}
+
 internal class DownloadCoordinator(
     private val scope: CoroutineScope,
     private val writer: Mutex,
@@ -134,10 +156,9 @@ internal class DownloadCoordinator(
     private val connectionCost: () -> Boolean?,
     private val report: (String, Throwable) -> Unit,
     private val queue: DownloadQueue,
+    private val storage: StoragePaths? = null,
 ) {
-    private val offlineDir = root.resolve("offline")
-
-    private fun Task.staged() = copy(directory = offlineDir.toString())
+    private fun Task.staged(create: Boolean = false) = copy(directory = offlineDirectory(root,storage,create).toString())
 
     private val attempts = mutableMapOf<String, Int>()
     private val workers = mutableMapOf<String, Job>()
@@ -170,7 +191,7 @@ internal class DownloadCoordinator(
                 queue.saveTasks(
                     queue.tasks.map {
                         if (!it.deferredForCost) it else it.copy(
-                            job = it.job.copy(status = QUEUED, error = null),
+                            job = it.job.copy(status = QUEUED, error = null, accessIssue = null),
                             waitingForCost = false,
                         )
                     },
@@ -216,12 +237,13 @@ internal class DownloadCoordinator(
                     require(song.sourceId != "local" && song.path == null) { "本地歌曲无需下载" }
                     val key = DownloadIdentity(song.key, song.installation, selection)
                     val old = index[key]
-                    if (old?.alreadyAvailable() != true) {
+                    if (old?.alreadyAvailable(root,storage) != true) {
                         val task = if (old == null) {
-                            Task(Download(uuid(), song, QUEUED, waitForUnmetered = waitForUnmetered), selection, queue.directory)
+                            Task(Download(uuid(), song, QUEUED, waitForUnmetered = waitForUnmetered), selection, queue.directory,
+                                storageId = storage?.offlineId)
                         } else {
                             replaced.add(old.job.id)
-                            old.copy(job = old.job.copy(status = QUEUED, error = null, file = null, waitForUnmetered = waitForUnmetered))
+                            old.copy(job = old.job.copy(status = QUEUED, error = null, accessIssue = null, file = null, waitForUnmetered = waitForUnmetered))
                         }
                         index[key] = task
                         additions.add(task)
@@ -265,20 +287,18 @@ internal class DownloadCoordinator(
         try {
             if (task.job.waitForUnmetered && connectionCost() != false) throw NetworkDeferred()
             val checkedAt = System.nanoTime()
-            val active = task.copy(job = task.job.copy(status = RUNNING, error = null))
+            val active = task.copy(job = task.job.copy(status = RUNNING, error = null, accessIssue = null))
             writer.withLock {
                 currentCoroutineContext().ensureActive()
                 replace(active)
             }
-            Files.createDirectories(offlineDir)
-            require(offlineDir.toRealPath() == root.toRealPath().resolve("offline"))
+            val staged = active.staged(create = true)
             stage = "download.transfer.failed"
-            val staged = active.staged()
             transfer(active, staged, checkedAt) { resource, digest ->
                 stage = "download.inspect.failed"
                 val media = probe.inspect(staged.part(), false, precomputedDigest = digest)
                 stage = "download.commit.failed"
-                commit(task, staged, resource, media)
+                commit(active, staged, resource, media)
             }
         } catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
@@ -307,7 +327,7 @@ internal class DownloadCoordinator(
         publish: suspend (Stream, String?) -> Unit,
     ) {
         var checkedAt = startedAt
-        staged.transfer(resolver, publish) { bytes, total ->
+        staged.transfer(resolver, publish, storage) { bytes, total ->
             if (active.job.waitForUnmetered && System.nanoTime() - checkedAt > 2_000_000_000L) {
                 if (connectionCost() != false) throw NetworkDeferred()
                 checkedAt = System.nanoTime()
@@ -326,6 +346,7 @@ internal class DownloadCoordinator(
         media: Probed,
     ) {
         val id = task.job.id
+        val offlineDir = task.offlineDirectory(root,storage)
         val target =
             if (resource.exportable) {
                 Files.createDirectories(Path.of(task.directory))
@@ -333,7 +354,10 @@ internal class DownloadCoordinator(
             } else {
                 offlineDir.resolve("$id.media")
             }
-        publishDownload(staged.part(), target, writer, resource.verifyStorage) { bytes ->
+        publishDownload(staged.part(), target, writer, {
+            staged.verifyDirectory(storage)
+            resource.verifyStorage?.invoke()
+        }) { bytes ->
             val quality = measuredQuality(media.codec, media.depth, media.sampleRate, media.bitrate, resource.quality)
             val completed =
                 task.job.copy(
@@ -343,10 +367,11 @@ internal class DownloadCoordinator(
                     file = target.toString(),
                     quality = quality,
                 )
-            replace(task.copy(job = completed, digest = media.digest, exportable = resource.exportable))
+            replace(task.copy(job = completed, digest = media.digest, exportable = resource.exportable,
+                storageId = task.storageId.takeUnless { resource.exportable }))
             attempts.remove(id)
         }
-        runCatching { staged.cleanup() }.onFailure { report("download.cleanup.failed", it) }
+        runCatching { staged.verifyDirectory(storage); staged.cleanup() }.onFailure { report("download.cleanup.failed", it) }
     }
 
     private suspend fun recordFailure(
@@ -354,26 +379,30 @@ internal class DownloadCoordinator(
         stage: String,
         failure: Exception,
     ) {
+        val issue = failure.accessHelp(task.job.song.sourceId)?.issue
         val deferred =
-            failure is NetworkDeferred || task.job.waitForUnmetered &&
+            failure is NetworkDeferred || issue == null && task.job.waitForUnmetered &&
                 failure is java.io.IOException && connectionCost() != false
         if (!deferred) report(stage, failure)
         writer.withLock {
             currentCoroutineContext().ensureActive()
             val id = task.job.id
             val latest = queue.tasks.first { it.job.id == id }
-            val retry = if (!deferred && failure.isOfflineFailure()) (attempts[id] ?: 0) + 1 else 0
+            val retry = if (!deferred && issue == null && failure !is OfflineStorageUnavailable && failure.isOfflineFailure())
+                (attempts[id] ?: 0) + 1 else 0
             val waiting = retry in 1..5 || deferred
             val message =
                 when {
                     deferred -> "等待非计费网络"
                     waiting -> "等待网络恢复"
+                    failure is OfflineStorageUnavailable -> failure.message
+                    issue != null -> issue.label
                     else -> "下载失败，请检查音源、网络或目录"
                 }
             val next =
                 latest.copy(
                     waitingForCost = deferred,
-                    job = latest.job.copy(status = if (waiting) WAITING else FAILED, error = message),
+                    job = latest.job.copy(status = if (waiting) WAITING else FAILED, error = message, accessIssue = issue),
                 )
             replace(next)
             if (waiting) attempts[id] = retry else attempts.remove(id)
@@ -392,7 +421,7 @@ internal class DownloadCoordinator(
                 // attempt may already have replaced it under the same job id.
                 if (queue.tasks.none { it === waiting }) return@withLock
                 try {
-                    replace(waiting.copy(job = waiting.job.copy(status = QUEUED, error = null)))
+                    replace(waiting.copy(job = waiting.job.copy(status = QUEUED, error = null, accessIssue = null)))
                     startTasks()
                 } catch (failure: Exception) {
                     report("download.retry.failed", failure)
@@ -429,7 +458,7 @@ internal class DownloadCoordinator(
         val (jobs, count) = writer.withLock {
             val changed = editTasks(ids) { task ->
                 when (task.job.status) {
-                    QUEUED, RUNNING, WAITING -> task.copy(job = task.job.copy(status = PAUSED, error = null), waitingForCost = false)
+                    QUEUED, RUNNING, WAITING -> task.copy(job = task.job.copy(status = PAUSED, error = null, accessIssue = null), waitingForCost = false)
                     else -> task
                 }.also(remember)
             }
@@ -460,7 +489,7 @@ internal class DownloadCoordinator(
                         waitingForCost = false,
                         job = task.job.copy(
                             status = QUEUED,
-                            error = null,
+                            error = null, accessIssue = null,
                             waitForUnmetered = waitForUnmetered ?: task.job.waitForUnmetered,
                         ),
                     )
@@ -483,7 +512,6 @@ internal class DownloadCoordinator(
             val tasks = queue.tasks
             val failed = mutableSetOf<String>()
             val keep = ArrayList<Task>(tasks.size)
-            checkOfflineDirectory()
             for (task in tasks) {
                 val id = task.job.id
                 // A restarted attempt can already be paused or failed again.
@@ -506,12 +534,6 @@ internal class DownloadCoordinator(
     }
 
     suspend fun cancel(id: String) = removeDownload(id, deleteFile = false, pendingOnly = true)
-
-    private fun checkOfflineDirectory() {
-        if (Files.exists(offlineDir, NOFOLLOW_LINKS)) {
-            require(offlineDir.toRealPath() == root.toRealPath().resolve("offline")) { "下载暂存目录已改变" }
-        }
-    }
 
     suspend fun delete(
         id: String,
@@ -536,15 +558,19 @@ internal class DownloadCoordinator(
             if (task.job.status == COMPLETE && (pendingOnly || !deleteFile && !task.exportable)) {
                 return@withLock false
             }
-            checkOfflineDirectory()
+            val staged = if (task.job.status == COMPLETE && task.exportable) null else task.staged()
             if (deleteFile && task.job.file != null) {
                 val file = Path.of(task.job.file)
-                if (Files.exists(file)) {
+                require(task.exportable || file == Path.of(requireNotNull(staged).directory, "$id.media")) {
+                    "离线音乐路径已变化，已保留文件"
+                }
+                if (Files.exists(file, NOFOLLOW_LINKS)) {
+                    require(Files.isRegularFile(file, NOFOLLOW_LINKS)) { "下载内容已被替换，已保留文件" }
                     require(probe.inspect(file, false).digest == task.digest) { "下载内容已被替换，已保留文件" }
                     Files.delete(file)
                 }
             }
-            task.staged().cleanup()
+            staged?.cleanup()
             queue.saveTasks(queue.tasks - task)
             true
         }

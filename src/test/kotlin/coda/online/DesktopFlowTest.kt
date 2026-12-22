@@ -571,6 +571,42 @@ class DesktopFlowTest {
         } finally { dir.deleteRecursively() }
     }
 
+    @Test fun installedBatchChangesOnlySelectedGrantsAndRejectsAStaleReview() = runBlocking<Unit> {
+        val dir = kotlin.io.path.createTempDirectory("coda-permissions").toFile()
+        val ids = listOf("alpha", "bravo")
+        pluginInteractions.start()
+        try {
+            PluginHost(dir.resolve("plugins"),PluginCipher(ByteArray(32))).use { host ->
+                for (id in ids) {
+                    val bytes = pack("https://media.example.org/$id",id)
+                    val bundle = host.packages.inspect(bytes.inputStream(), "$id.codaplugin") as PluginImport.Bundle
+                    host.install(bundle.staged,PluginGrants(),enabled = false)
+                }
+                LxRegistry(dir.resolve("lx")).use { lx ->
+                    val manager = Management(Gateway(host,lx))
+                    suspend fun next() = withTimeout(5000) { pluginInteractions.current.first { it is PackageReview } as PackageReview }
+                    val edit = async(Dispatchers.IO) { manager.permissionsBatch(ids) }
+                    val request = next()
+                    val drafts = request.pages.map { coda.ui.ReviewDraft(it) }
+                    drafts.first().allowRequested()
+                    drafts.last().selected = false
+                    request.accept(coda.ui.reviewedChoices(drafts) { fail() })
+                    assertEquals(1,edit.await())
+                    val changed = host.list().associateBy { it.id }
+                    assertTrue(changed.values.none { it.enabled })
+                    assertTrue("net" in changed.getValue("alpha").grants.permissions)
+                    assertTrue(changed.getValue("bravo").grants.permissions.isEmpty())
+                    val stale = async(Dispatchers.IO) { runCatching { manager.permissionsBatch(ids) }.exceptionOrNull() }
+                    val second = next()
+                    host.grants("alpha",PluginGrants())
+                    second.accept(second.pages.associate { it.manifest.id to PackageDecision(PluginGrants(setOf("net")),true) })
+                    assertIs<IllegalStateException>(stale.await())
+                    assertTrue(host.list().all { it.grants.permissions.isEmpty() && !it.enabled })
+                }
+            }
+        } finally { pluginInteractions.stop(); dir.deleteRecursively() }
+    }
+
     @Test fun schedulingLearnsFromAudioNotUrlsAndAlwaysHonorsExplicitOrder(): Unit = runBlocking {
         val dir = kotlin.io.path.createTempDirectory("coda-routing").toFile()
         try {

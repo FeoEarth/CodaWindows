@@ -29,43 +29,64 @@ internal fun ReviewLxAddress(request: LxAddressReview) {
     }
 }
 
+internal class LxDraft(val request: LxReview, defaults: Set<ImportDefault> = ImportDefault.standard) {
+    private val initial = defaults.takeIf { request.firstImport && !request.editing }.orEmpty()
+    var selected by mutableStateOf(true)
+    var mode by mutableStateOf(request.mode)
+    var value by mutableStateOf((request.hosts - "*").sorted().joinToString("\n"))
+    var keep by mutableStateOf(request.keepOrigin)
+    var automatic by mutableStateOf(request.automatic || ImportDefault.LxAutomatic in initial)
+    var offlineStartup by mutableStateOf(request.offlineStartup || ImportDefault.LxOfflineStartup in initial)
+    var askHttp by mutableStateOf(request.askHttp || ImportDefault.LxAskHttp in initial)
+    var listedHttp by mutableStateOf<Boolean?>(null)
+    val allListed get() = listedHttp ?: (request.httpOrigins.isNotEmpty() && request.approved.containsAll(request.httpOrigins))
+    var resetDenied by mutableStateOf(false)
+    var resetApproved by mutableStateOf(false)
+    var expanded by mutableStateOf(false)
+    var error by mutableStateOf("")
+    val strict get() = mode == LxAccessMode.Strict
+    val offline get() = mode == LxAccessMode.Offline
+
+    fun read(): LxChoice? = try {
+        val hosts = if (strict && value.isNotBlank()) request.validate(value) else emptySet()
+        require("*" !in hosts) { "如需访问所有公网域名，请选择对应的授权方式。" }
+        error = ""
+        LxChoice(hosts, keep && request.origin != null, automatic && !offline, mode,
+            resetDenied = strict && resetDenied, resetApproved = strict && resetApproved,
+            offlineStartup = offlineStartup, askHttp = !offline && (askHttp || allListed),
+            allowListedHttp = listedHttp)
+    } catch (e: IllegalArgumentException) {
+        expanded = true
+        error = e.message ?: "请检查高级设置中的域名。"
+        null
+    }
+}
+
 @Composable
-internal fun ReviewLx(request: LxReview) {
-    var mode by remember { mutableStateOf(request.mode) }
-    var value by remember { mutableStateOf((request.hosts - "*").sorted().joinToString("\n")) }
-    var keep by remember { mutableStateOf(request.keepOrigin) }
-    var automatic by remember { mutableStateOf(request.automatic) }
-    var offlineStartup by remember { mutableStateOf(request.offlineStartup) }
-    var askHttp by remember { mutableStateOf(request.askHttp) }
-    var listedHttp by remember { mutableStateOf<Boolean?>(null) }
-    val allListed = listedHttp ?: (request.httpOrigins.isNotEmpty() && request.approved.containsAll(request.httpOrigins))
-    var resetDenied by remember { mutableStateOf(false) }
-    var resetApproved by remember { mutableStateOf(false) }
-    var expanded by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
-    val strict = mode == LxAccessMode.Strict
-    val offline = mode == LxAccessMode.Offline
+internal fun ReviewLx(request: LxReview, defaults: Set<ImportDefault>) {
+    val draft = remember(request) { LxDraft(request, defaults) }
     val confirm = when {
-        offline -> "仅保存"
+        draft.offline -> "仅保存"
         request.editing -> "保存设置"
         else -> "确认导入"
     }
     ReviewDialog(request, if (request.editing) "LX 音源授权" else "导入 LX 音源", R.GraphicEq, confirm, {
-        try {
-            val hosts = if (strict && value.isNotBlank()) request.validate(value) else emptySet()
-            require("*" !in hosts) { "如需访问所有公网域名，请选择对应的授权方式。" }
-            request.accept(LxChoice(hosts, keep && request.origin != null, automatic && !offline, mode,
-                resetDenied = strict && resetDenied, resetApproved = strict && resetApproved,
-                offlineStartup = offlineStartup, askHttp = !offline && (askHttp || allListed),
-                allowListedHttp = listedHttp))
-        } catch (e: IllegalArgumentException) {
-            expanded = true
-            error = e.message ?: "请检查高级设置中的域名。"
-        }
-    }, error, height = 660) {
+        draft.read()?.let(request::accept)
+    }, draft.error, height = 660) { LxEditor(draft) }
+}
+
+@Composable
+internal fun LxEditor(draft: LxDraft) {
+    with(draft) {
         val metadata = request.text.substringBefore("\nSHA-256  ")
         ReviewText(metadata, emphasized = true)
         ReviewGroup("网络访问") {
+            ReviewToggle("允许自动匹配", automatic && !offline,
+                "手动选择或测速会提供歌名、歌手、专辑、时长和平台标识。开启后，播放时也可自动向音源提供这些信息，可能消耗额度。",
+                enabled = !offline) {
+                automatic = it
+            }
+            HorizontalDivider(color = colors.outlineVariant)
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 fun select(choice: LxAccessMode) {
                     mode = choice
@@ -125,21 +146,15 @@ internal fun ReviewLx(request: LxReview) {
                 }
             }
         }
-        ReviewGroup("其他设置") {
-            ReviewToggle("允许自动匹配", automatic && !offline,
-                "手动选择或测速会提供歌名、歌手、专辑、时长和平台标识。开启后，播放时也可自动向音源提供这些信息，可能消耗额度。",
-                enabled = !offline) {
-                automatic = it
-            }
+        val digest = request.text.substringAfter("\nSHA-256  ", "")
+        if (request.origin != null || digest.isNotBlank()) ReviewGroup("其他设置") {
             request.origin?.let { origin ->
-                HorizontalDivider(color = colors.outlineVariant)
                 ReviewToggle("保存原址以便手动检查更新", keep,
                     "$origin\n将保存完整链接。如含密钥，请勿勾选。") { keep = it }
             }
-            val digest = request.text.substringAfter("\nSHA-256  ", "")
             if (digest.isNotBlank()) {
                 var showDigest by remember { mutableStateOf(false) }
-                HorizontalDivider(color = colors.outlineVariant)
+                if (request.origin != null) HorizontalDivider(color = colors.outlineVariant)
                 Disclosure("脚本校验值", showDigest) { showDigest = !showDigest }
                 if (showDigest) PluginDigest(digest)
             }
@@ -148,7 +163,7 @@ internal fun ReviewLx(request: LxReview) {
 }
 
 @Composable
-private fun AccessOption(title: String, detail: String, selected: Boolean, select: () -> Unit) {
+internal fun AccessOption(title: String, detail: String, selected: Boolean, select: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(small).then(hand)
         .then(if (selected) Modifier.background(colors.primary.copy(.075f)) else Modifier)
         .selectable(selected, role = Role.RadioButton, onClick = select).padding(8.dp),

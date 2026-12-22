@@ -9,6 +9,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.unit.*
 import coda.core.downloadPreference
+import coda.accessHelp
+import coda.core.AccessHelp
+import coda.core.AccessIssue
 import coda.core.preferredTier
 import coda.core.Download
 import coda.core.Selection
@@ -75,11 +78,13 @@ internal fun downloadChoices(song: Song, options: List<Tier>) = options.filter {
 private fun Session.DownloadSource(song: Song, dismiss: () -> Unit, select: (Selection) -> Unit) {
     var choices by remember { mutableStateOf(emptyList<Tier>()) }
     var error by remember { mutableStateOf("") }
+    var help by remember { mutableStateOf<AccessHelp?>(null) }
     var revision by remember { mutableStateOf<Triple<String, Long, String>?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<Tier?>(null) }
     LaunchedEffect(attempt) {
         error = ""
+        help = null
         choices = emptyList()
         selected = null
         try {
@@ -95,9 +100,13 @@ private fun Session.DownloadSource(song: Song, dismiss: () -> Unit, select: (Sel
             val allowed = choices.filter { it.restriction.isNullOrBlank() }
             val target = preferredTier(allowed.map { it.selection.quality },preferred)
             selected = allowed.firstOrNull { it.selection.quality == target }
-            if (choices.isEmpty()) error = "此录音没有提供下载授权的音源。"
+            if (choices.isEmpty()) {
+                help = online.state.value.missingAccess(song.sourceId,AccessIssue.Download)
+                error = help?.issue?.label ?: "此录音没有提供下载授权的音源。"
+            }
         } catch (failure: Exception) {
             ensureActive()
+            help = failure.accessHelp(song.sourceId)
             error = safeError(failure)
         }
     }
@@ -119,7 +128,10 @@ private fun Session.DownloadSource(song: Song, dismiss: () -> Unit, select: (Sel
         when {
             error.isNotBlank() -> {
                 Text(error, fontSize = 13.sp, color = colors.onSurfaceVariant)
-                Pill("重新查询", R.Refresh) { attempt++ }
+                PreferenceActions {
+                    help?.let { AccessLink(it,dismiss) }
+                    Pill("重新查询", R.Refresh) { attempt++ }
+                }
             }
             choices.isEmpty() -> Caption("正在查询可下载的音质…", size = 13)
             else -> choices.forEach { tier ->

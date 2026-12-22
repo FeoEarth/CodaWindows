@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import coda.core.*
+import coda.accessHelp
 import kotlinx.coroutines.*
 
 internal val qualityChoices = qualityLabels + ("highest" to "最高可用")
@@ -69,6 +70,7 @@ private class QualityList(private val service: QualityService, private val song:
     var loading by mutableStateOf(true)
     var running by mutableStateOf<QualityOption?>(null)
     var error by mutableStateOf("")
+    var help by mutableStateOf<AccessHelp?>(null)
     val failed = mutableStateMapOf<Triple<QualityGroup,String,String>,QualityFailure>()
     val reviews = mutableStateMapOf<String,VersionReview>()
     private var job: Job? = null
@@ -79,7 +81,10 @@ private class QualityList(private val service: QualityService, private val song:
             val data = service.inventory(song,selection)
             if (valid()) rows = data
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { error = "无法读取音源，请重新打开音源优选" }
+        catch (e: Exception) {
+            help = e.accessHelp(song.sourceId)
+            error = help?.issue?.label ?: "无法读取音源，请重新打开音源优选"
+        }
         finally { loading = false }
     }
 
@@ -102,6 +107,7 @@ private class QualityList(private val service: QualityService, private val song:
         if (job?.isActive == true || !valid()) return
         job = scope.launch {
             error = ""
+            help = null
             try {
                 queryTiers(targets) { row ->
                     ensureActive()
@@ -132,6 +138,7 @@ private class QualityList(private val service: QualityService, private val song:
                         ensureActive()
                         if (!valid()) return@queryTiers false
                         val reason = qualityFailure(e)
+                        e.accessHelp(row.selection.provider.ifBlank { song.sourceId })?.let { help = it }
                         if (reason.canSearch && e is RecordingUnavailable && row.group == QualityGroup.Platform) {
                             reviews[row.selection.provider] = VersionReview(row,e.alternatives,rows)
                         } else if (claims) error = "查询音质失败，可逐档查询" else failed[row.id] = reason
@@ -319,6 +326,12 @@ internal fun Session.QualityPicker(p: Playback, dismiss: () -> Unit) {
                         qualityName(p.resolvedQuality).takeIf { p.resolvedQuality.isNotBlank() },
                         p.format.takeIf(String::isNotBlank),"试听".takeIf { p.preview })
                     VersionHeader(song,info.takeIf { it.isNotEmpty() }?.joinToString(" · "))
+                    val help = controller.help ?: p.accessHelp ?: if (!controller.loading && rows.isEmpty())
+                        state.missingAccess(song.sourceId,AccessIssue.Playback) else null
+                    if (help != null && !busy) Bar {
+                        Caption(help.issue.label, Modifier.weight(1f))
+                        AccessLink(help,close)
+                    }
                 }
                 item(key = "preferences") {
                     Row(Modifier.fillMaxWidth().clip(small).background(colors.surfaceVariant.copy(.55f))
@@ -347,7 +360,12 @@ internal fun Session.QualityPicker(p: Playback, dismiss: () -> Unit) {
                                     }
                                 }
                             }
-                            if (!automaticCustom && custom) Caption("仅获手动查询授权。请在插件与音源中允许自动匹配后再启用自定义模式。")
+                            if (!automaticCustom && custom) {
+                                Caption("仅获手动查询授权。请在插件与音源中允许自动匹配后再启用自定义模式。")
+                                val id = rows.first { it.group == QualityGroup.Custom && it.issue == null }.selection.provider
+                                val issue = if (state.accessOwner(id)?.lx == true) AccessIssue.LxAutomatic else AccessIssue.Automatic
+                                AccessLink(AccessHelp(issue,id),close)
+                            }
                             else Caption(when (mode) {
                                 "official" -> "仅使用平台音源，官方指资源所属平台。"
                                 "custom" -> if (custom) "仅使用已启用的独立音源与 LX。" else "没有可用自定义音源，请恢复自动选择。"
@@ -392,6 +410,7 @@ internal fun Session.QualityPicker(p: Playback, dismiss: () -> Unit) {
                         item(key = key) {
                             val open = expanded[key] ?: (group == QualityGroup.Local || groups.size == 1 && options.size <= 3)
                             SourceOptions(p,state,controller,options,best,preferred,busy,open,
+                                close = close,
                                 toggle = {
                                     expanded[key] = !open
                                     reveal = key.takeUnless { open }
@@ -455,7 +474,8 @@ private fun QualityComparison(p: Playback, best: QualityOption?, remaining: List
 private fun Session.SourceOptions(
     p: Playback, state: PlatformState, controller: QualityList, options: List<QualityOption>,
     best: QualityOption?, preferred: String, busy: Boolean, open: Boolean,
-    toggle: () -> Unit, query: (QualityOption,Boolean) -> Unit, find: (VersionReview) -> Unit, choose: (QualityOption) -> Unit,
+    close: () -> Unit, toggle: () -> Unit, query: (QualityOption,Boolean) -> Unit,
+    find: (VersionReview) -> Unit, choose: (QualityOption) -> Unit,
 ) {
     val first = options.first()
     val local = first.group == QualityGroup.Local
@@ -496,7 +516,8 @@ private fun Session.SourceOptions(
                 if (expandable) Icon(if (open) R.ExpandLess else R.ExpandMore,if (open) "收起音质" else "展开音质",
                     Modifier.size(18.dp),colors.onSurfaceVariant)
             }
-            if (review != null) Pill("查找版本",R.Search,enabled = !busy) { find(review) }
+            if (sameIssue != null && first.accessIssue != null && !busy) AccessLink(AccessHelp(first.accessIssue,provider),close)
+            else if (review != null) Pill("查找版本",R.Search,enabled = !busy) { find(review) }
             else {
                 if (first.hasOptions) Pill("查询此曲音质",enabled = !busy) { query(first,true) }
                 if (first.group == QualityGroup.Platform && (!multiple || open)) {

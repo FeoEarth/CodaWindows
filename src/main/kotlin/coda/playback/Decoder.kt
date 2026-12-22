@@ -4,6 +4,7 @@ package coda.playback
 import coda.core.*
 import coda.system.ChildProcesses
 import coda.diagnosticReason
+import coda.accessHelp
 import java.io.*
 import java.net.URI
 import java.nio.*
@@ -191,9 +192,12 @@ internal class Deck(
         private set
     @Volatile private var done = false
     @Volatile private var failureReason: String? = null
-    val failureHint get() = directFailure ?: failureReason?.let(::describeFailure)
+    @Volatile var accessHelp: AccessHelp? = null
+        private set
+    val failureHint get() = directFailure ?: accessHelp?.issue?.label ?: failureReason?.let(::describeFailure)
     val timedOut get() = failureReason == "timeout"
-    val keepCurrentSlot get() = source == null && (timedOut || failureReason == "lx-catalog-required")
+    val keepCurrentSlot get() = source == null && (timedOut ||
+        accessHelp?.let { it.issue != AccessIssue.Membership } == true)
     @Volatile var directFailure: String? = null
         private set
     @Volatile var raw: DirectPcm? = null
@@ -308,6 +312,8 @@ internal class Deck(
             ensureActive()
             if (failure is UnsupportedAudio) directFailure = failure.hint
             val reason = failure.diagnosticReason()
+            val provider = source?.provider?.takeIf { it.isNotBlank() } ?: selection.provider.ifBlank { item.song.sourceId }
+            if (provider != "local" && item.song.sourceId != "local") accessHelp = failure.accessHelp(provider)
             failureReason = reason
             val event = when {
                 source == null && reason == "timeout" -> "playback.resolve.timeout"

@@ -8,6 +8,8 @@ import coda.core.Song
 import coda.core.Download
 import coda.core.DownloadStatus
 import coda.library.GeneratedAsset
+import coda.library.StoragePaths
+import coda.library.StorageArea
 import coda.plugins.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.StateFlow
@@ -178,7 +180,10 @@ internal class Artwork(
     private val directory: File, private val gate: Gateway, private val log: Diagnostics,
     private val anonymous: () -> Boolean, private val generation: () -> Long,
     private val downloaded: (Song) -> Boolean,
+    private val storage: StoragePaths? = null,
 ) {
+    private val permanent = storage?.data?.resolve("pictures")?.toFile() ?: directory
+    private val managed = storage?.managed(StorageArea.Covers)
     private class KeyLock {
         val mutex = Mutex()
         val refs = AtomicInteger()
@@ -236,7 +241,7 @@ internal class Artwork(
     }
 
     fun pruneOffline(jobs: Collection<Download>) {
-        val root = directory.toPath()
+        val root = permanent.toPath()
         if (Files.notExists(root, NOFOLLOW_LINKS)) return
         try { GeneratedAsset.Cover.checkDirectory(root) }
         catch (failure: Exception) {
@@ -244,10 +249,10 @@ internal class Artwork(
             return
         }
         val records = gate.host.list()
-        val keep = jobs.asSequence().filter { it.status == DownloadStatus.COMPLETE && downloaded(it.song) }
+        val keep = jobs.asSequence().filter { it.status == DownloadStatus.COMPLETE && (it.file == null || downloaded(it.song)) }
             .flatMap { job -> records.asSequence().filter { job.song.sourceId in it.modes }
                 .map { offlineArtworkName(it.installation,job.song) } }.toHashSet()
-        directory.listFiles()?.forEach { file ->
+        permanent.listFiles()?.forEach { file ->
             if (OFFLINE_PATTERN.matches(file.name) && file.name !in keep &&
                 Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS) && !file.delete()) log.event("artwork.cache.cleanup")
         }
@@ -275,14 +280,16 @@ internal class Artwork(
     private suspend fun loadInternal(song: Song, wantBytes: Boolean, cachedOnly: Boolean = false): Pair<File, ByteArray?>? {
         if (song.sourceId == "local") {
             val file = song.cover?.let { File(it).canonicalFile } ?: return null
-            require(file.parentFile == directory.parentFile.resolve("library/covers").canonicalFile)
+            require(file.parentFile == permanent.parentFile.resolve("library/covers").canonicalFile ||
+                storage?.localCover(file.toPath()) == true)
             if (cachedOnly) return previewFile(file)
             val len = file.length()
             if (len !in 1..MAX_BYTES) return null
             return file to if (wantBytes) file.readBytes() else null
         }
-        require(Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS)) { "封面缓存目录不可用" }
         val offline = downloaded(song)
+        val folder = if (offline) permanent else managed?.checked()?.toFile() ?: directory
+        require(Files.isDirectory(folder.toPath(), NOFOLLOW_LINKS)) { "封面缓存目录不可用" }
         val epoch = generation()
         val owner = gate.owner(song.sourceId)
         require(song.installation.isBlank() || song.installation == owner.installation) { "封面来源已更换" }
@@ -297,7 +304,7 @@ internal class Artwork(
         fresh()
         val transient = artworkCacheKey(owner,song,enabled) + ".jpg"
         val key = if (offline) offlineArtworkName(owner.installation,song) else transient
-        val dest = directory.resolve(key)
+        val dest = folder.resolve(key)
         return withKeyLock(key) {
             fresh()
             if (cachedOnly) return@withKeyLock previewFile(dest).also { fresh() }
@@ -305,7 +312,8 @@ internal class Artwork(
                 val prior = directory.resolve(transient)
                 withKeyLock(transient) {
                     fresh()
-                    if (Files.isRegularFile(prior.toPath(), NOFOLLOW_LINKS) && prior.length() in 4..MAX_BYTES) {
+                    if (managed?.matches(directory.toPath()) != false &&
+                        Files.isRegularFile(prior.toPath(), NOFOLLOW_LINKS) && prior.length() in 4..MAX_BYTES) {
                         atomicWrite(dest,prior.readBytes())
                     }
                 }
@@ -356,7 +364,10 @@ internal class Artwork(
                 requests.fetch(url,::verify)
             }
             fresh()
-            if (offline) atomicWrite(dest,bytes) else diskBudget.write(dest,bytes)
+            if (offline) atomicWrite(dest,bytes) else {
+                managed?.checked()
+                diskBudget.write(dest,bytes)
+            }
             fresh()
             dest to if (wantBytes) bytes else null
         }

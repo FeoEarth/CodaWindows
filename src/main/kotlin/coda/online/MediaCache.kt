@@ -3,6 +3,8 @@ package coda.online
 
 import coda.core.StreamLease
 import coda.core.StreamProblem
+import coda.library.GeneratedAsset
+import coda.library.ManagedFolder
 import coda.network.publicDns
 import coda.system.MusicHttp
 import coda.network.publicHttpClient
@@ -27,7 +29,6 @@ import javax.crypto.spec.SecretKeySpec
 private val ETAG_PATTERN = Regex("\"[!#-~]*\"")
 private val CONTENT_RANGE_PATTERN = Regex("""bytes (\d+)-(\d+)/(\d+)""")
 private val RANGE_PATTERN = Regex("bytes=([0-9]*)-([0-9]*)")
-private val SPOOL_NAME = Regex("[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}(?:-clear)?\\.spool")
 private const val HANDOFF_MS = 30_000L
 private const val IDLE_MS = 900_000L
 
@@ -35,10 +36,13 @@ private const val IDLE_MS = 900_000L
  * its own bounded Range read. No CDN URL, signing material or key in handles. */
 internal class MediaCache(
     private val directory: File, dns: Dns, private val now: () -> Long,
+    private val managed: ManagedFolder?,
     private val limitMiB: () -> Int,
 ) : AutoCloseable {
-    constructor(directory: File, limitMiB: () -> Int = { 768 }) :
-        this(directory, publicDns, System::currentTimeMillis, limitMiB)
+    constructor(directory: File, dns: Dns, now: () -> Long, limitMiB: () -> Int) :
+        this(directory, dns, now, null, limitMiB)
+    constructor(directory: File, managed: ManagedFolder? = null, limitMiB: () -> Int = { 768 }) :
+        this(directory, publicDns, System::currentTimeMillis, managed, limitMiB)
 
     @Volatile internal var networkCost: () -> Boolean? = { coda.system.meteredNetwork() }
     private var proxy: HttpServer? = null
@@ -59,13 +63,14 @@ internal class MediaCache(
     private val closed = AtomicBoolean()
 
     init {
-        directory.mkdirs()
+        if (managed == null) directory.mkdirs()
         if (usableDirectory()) directory.listFiles()?.forEach { file ->
-            if (SPOOL_NAME.matches(file.name) && Files.isRegularFile(file.toPath(),LinkOption.NOFOLLOW_LINKS)) file.delete()
+            if (GeneratedAsset.Media.owns(file.toPath()) && Files.isRegularFile(file.toPath(),LinkOption.NOFOLLOW_LINKS)) file.delete()
         }
     }
 
-    private fun usableDirectory() = Files.isDirectory(directory.toPath(),LinkOption.NOFOLLOW_LINKS)
+    private fun usableDirectory() = if (managed == null) Files.isDirectory(directory.toPath(),LinkOption.NOFOLLOW_LINKS)
+        else managed.matches(directory.toPath())
 
     // Called only under the lease/close monitor, after authorization. Local playback
     // and direct artwork/probe requests need no listening socket.
@@ -349,7 +354,11 @@ internal class MediaCache(
             cleanup()
         }
 
-        private fun cleanup() { file.delete(); decoded.delete() }
+        private fun cleanup() {
+            if (managed != null && !usableDirectory()) return
+            file.delete()
+            decoded.delete()
+        }
 
         private fun publish(count: Long) {
             synchronized(changed) { available = count; changed.notifyAll() }
@@ -414,7 +423,9 @@ internal class MediaCache(
             if (declared > 0) total = declared
             val input = body.byteStream()
             var count = 0L
-            file.outputStream().use { out ->
+            check(usableDirectory()) { "播放临时目录不可用" }
+            Files.newOutputStream(file.toPath(), java.nio.file.StandardOpenOption.WRITE,
+                java.nio.file.StandardOpenOption.CREATE_NEW, LinkOption.NOFOLLOW_LINKS).use { out ->
                 if (qmc != null) {
                     val header = input.readNBytes(minOf(12L, audioEnd ?: 12L).toInt())
                     qmc!!.verifyHeader(header)
@@ -450,6 +461,9 @@ internal class MediaCache(
             require(count > 0 && (total < 0 || total == count))
             total = count
             checkAccess()
+            if (managed != null) check(usableDirectory() && Files.isRegularFile(file.toPath(),LinkOption.NOFOLLOW_LINKS)) {
+                "播放临时目录已改变"
+            }
             if (scheme == "qmc" && qmc == null) RandomAccessFile(file, "r").use {
                 val tail = ByteArray(minOf(total, 16384).toInt())
                 it.seek(total - tail.size)
@@ -465,7 +479,7 @@ internal class MediaCache(
             if (aes != null && layout == null) {
                 decryptQishui(file, decoded, key)
                 require(decoded.length() == total)
-                file.delete()
+                if (managed == null || usableDirectory()) file.delete()
             }
             checkAccess()
             length = audioEnd ?: total
@@ -545,6 +559,14 @@ internal class MediaCache(
                     return
                 }
                 checkAccess()
+                // Validate once before opening another reader. Do not hit the
+                // filesystem for each audio block on an already-open handle.
+                val local = if (aes != null && layout == null) decoded else file
+                if (managed != null && (!usableDirectory() || !Files.isRegularFile(local.toPath(),LinkOption.NOFOLLOW_LINKS))) {
+                    expire()
+                    exchange.sendResponseHeaders(502, -1)
+                    return
+                }
                 // Persist only a scoped digest in the downloader sidecar, never
                 // the authorization handle, signed query, or raw origin validator.
                 val tag = cachedTag ?: etag?.let { upstream ->
@@ -576,7 +598,7 @@ internal class MediaCache(
                 if (!rangesRejected && region.first >= available && seeks.tryAcquire()) {
                     try { if (seek(exchange, region)) return } finally { seeks.release() }
                 }
-                RandomAccessFile(if (aes != null && layout == null) decoded else file, "r").use { source ->
+                RandomAccessFile(local, "r").use { source ->
                     var position = region.first
                     source.seek(position)
                     val bytes = ByteArray(65536)

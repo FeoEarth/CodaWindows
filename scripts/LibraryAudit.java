@@ -128,7 +128,7 @@ public final class LibraryAudit {
             library.setPlayback(() -> new Playback(List.of(item), item.getId(), true, false,
                 (System.nanoTime() - start) / 1_000_000L, 240_000, .8f, Repeat.OFF,
                 false, false, new Selection(), "", null, null, "", false, null, null,
-                null, false, "", "", 0, false, "", false));
+                null, false, "", "", 0, false, "", false, null));
             var journal = root.resolve("listening.json");
             while (Files.notExists(journal)) {
                 var key = watcher.poll(15, TimeUnit.SECONDS);

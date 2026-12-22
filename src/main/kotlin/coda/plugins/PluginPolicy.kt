@@ -9,7 +9,13 @@ internal class PluginFailure(
     val code: String, message: String, val details: Any? = null,
     // Populated only by the app side, never by details.status from a script.
     val responseStatus: Int? = null,
-) : IOException(message)
+    // These are host routing decisions, never taken from a script's details.
+    val failedProvider: String? = null,
+    val blockedFeature: String? = null,
+) : IOException(message) {
+    fun atProvider(id: String) = if (failedProvider != null) this else
+        PluginFailure(code, message.orEmpty(), details, responseStatus, id, blockedFeature).also { it.initCause(this) }
+}
 
 internal enum class SourceMode { Enabled, MatchOnly, Disabled }
 

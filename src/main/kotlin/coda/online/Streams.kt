@@ -54,7 +54,7 @@ internal suspend fun Gateway.tiers(song: Song): List<Tier> = withContext(Dispatc
 // Plugin SDK §12: no-stream means the song exists but has no playable URL.
 // Android PlaybackRouting also recognises unavailable. Never infer this from
 // prose, malformed responses, missing songs, or a failed HTTP transaction.
-private fun PluginFailure.tierUnavailable() =
+internal fun PluginFailure.tierUnavailable() =
     code in setOf("no-stream", "unavailable") && (responseStatus == null || responseStatus in 200..299)
 
 internal fun lowerPlaybackTier(requested: String, available: List<String>, failure: PluginFailure): String? {
@@ -105,7 +105,7 @@ internal class Streams(
         val origin = checkNotNull(gate.playbackOrigin(song)) { "歌曲来源或账号已变更" }
         val generation = gate.lx.binding(id)
         val tier = gate.lxTiers(song).distinctScriptTiers().filter { it.selection.provider == id }
-            .minByOrNull { qualityRank(it.selection.quality) } ?: error("该脚本没有可匹配的来源")
+            .minByOrNull { qualityRank(it.selection.quality) } ?: throw LxCatalogRequired()
         fun verify() {
             check(gate.playbackOrigin(song) == origin && gate.lx.binding(id) == generation)
         }
@@ -196,13 +196,23 @@ internal class Streams(
                     standalone -> QualityGroup.Custom
                     else -> QualityGroup.Platform
                 }
+                val preview = gate.owner(id).manifest.extensions.preview == id || meta.optBoolean("previewOnly")
+                val access = when {
+                    expired(id,revision.third) -> AccessIssue.SignIn
+                    source.problem != null -> source.signingIssue
+                    !gate.allowed(id,"playback") -> AccessIssue.Playback
+                    !gate.allowed(id,"probe") -> AccessIssue.Probe
+                    preview -> null
+                    !own && !standalone && !gate.allowed(id,"search") -> AccessIssue.Search
+                    else -> null
+                }
                 val issue = when {
-                    expired(id,revision.third) -> "账号已过期"
+                    access == AccessIssue.SignIn -> "账号已过期"
                     source.problem != null -> "来源未配置"
-                    !gate.allowed(id,"playback") -> "未授权播放"
-                    !gate.allowed(id,"probe") -> "未授权查询"
-                    gate.owner(id).manifest.extensions.preview == id || meta.optBoolean("previewOnly") -> "仅提供试听"
-                    !own && !standalone && !gate.allowed(id,"search") -> "未授权搜索"
+                    access == AccessIssue.Playback -> "未授权播放"
+                    access == AccessIssue.Probe -> "未授权查询"
+                    preview -> "仅提供试听"
+                    access == AccessIssue.Search -> "未授权搜索"
                     !own && !standalone && "searchSongs" !in source.members -> "无法搜索匹配"
                     else -> null
                 }
@@ -212,7 +222,8 @@ internal class Streams(
                     val choice = if (group == QualityGroup.Platform && selection.provider == id && selection.quality == tier)
                         selection else Selection(tier,id)
                     rows.add(QualityOption(group,source.name,choice,issue,account = name, revision = revision,
-                        automatic = gate.allowed(id,"automatic"), hasOptions = "qualityOptions" in source.members && issue == null))
+                        automatic = gate.allowed(id,"automatic"), hasOptions = "qualityOptions" in source.members && issue == null,
+                        accessIssue = access))
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
@@ -464,17 +475,26 @@ internal class Streams(
             if (!ahead && policy != "official" && song.publicRecording()) {
                 val tiers = gate.lxTiers(song)
                 if (tiers.isNotEmpty() && gate.lxTiers(song,automatic = true).isEmpty())
-                    throw PluginFailure("permission-denied","此音源仅限手动选择")
+                    throw PluginFailure("permission-denied","此音源仅限手动选择",
+                        failedProvider = tiers.first().selection.provider, blockedFeature = "lxAutomatic")
+                // A new, manual-only script still needs a target catalog. When
+                // both permissions are off, even the manual tier list is empty.
                 if (tiers.isEmpty() && gate.state.value.plugins.any {
-                    it.lx && it.enabled && it.lxAutomatic && it.error == null && it.sources.isNotEmpty()
+                    it.lx && it.enabled && it.error == null && it.sources.isNotEmpty()
                 }) throw LxCatalogRequired()
+            }
+            if (!custom && !ahead && origin == PlaybackOrigin.Current) {
+                val owner = gate.owner(song.sourceId)
+                if ("playback" in owner.grants.deniedFeatures && owner.manifest.sources.any {
+                    it.id == song.sourceId && AUDIO in it.requires
+                }) throw PluginFailure("permission-denied","未获音源授权",blockedFeature = "playback")
             }
             throw PluginFailure("no-stream","此来源没有可用的音频能力")
         }
         suspend fun fetch(id: String): Stream {
             if (ahead) return resolveCandidate(id)
             val started = System.nanoTime()
-            val stream = resolveCandidate(id)
+            val stream = try { resolveCandidate(id) } catch (e: PluginFailure) { throw e.atProvider(id) }
             if (stream.preview) return stream
             val first = java.util.concurrent.atomic.AtomicBoolean(true)
             return stream.copy(onFirstPcm = {
@@ -555,7 +575,9 @@ internal class Streams(
             } else {
                 check(gate.snapshot(id) == owner)
                 if (expired(id,owner.third)) throw PluginFailure("auth-required","账号已过期")
-                if (!gate.allowed(id,"playback") || automatic && (!gate.allowed(id,"automatic") || !gate.allowed(id,"probe")))
+                if (!gate.allowed(id,"playback"))
+                    throw PluginFailure("permission-denied","未获音源授权",blockedFeature = "playback")
+                if (automatic && (!gate.allowed(id,"automatic") || !gate.allowed(id,"probe")))
                     throw PluginFailure("permission-denied","未获音源授权")
             }
         }
@@ -564,8 +586,13 @@ internal class Streams(
         val preview = !custom && (gate.owner(id).manifest.extensions.preview == id || meta.optBoolean("previewOnly"))
         if (version != null) require(foreign && !custom && !automatic && !preview && !download && !meta.optBoolean("foreignSongs"))
         require(!foreign || song.publicRecording() && (custom || meta.optBoolean("foreignSongs") || "searchSongs" in gate.source(id).members))
-        if (download) require(!foreign && !preview && song.publicRecording() && gate.allowed(id,"download")
-            && pluginDownloadRights(meta,null) != DownloadRights.Denied) { "此来源不允许保存音频" }
+        if (download) {
+            require(!foreign && !preview && song.publicRecording() && pluginDownloadRights(meta,null) != DownloadRights.Denied) {
+                "此来源不允许保存音频"
+            }
+            if (!gate.allowed(id,"download"))
+                throw PluginFailure("permission-denied","未获下载授权",blockedFeature = "download")
+        }
         val targetTier = selection.quality.ifBlank { if (download) downloadPreference() else preferred() }
         val available = meta.optJSONArray("qualities").texts()
         val tier = when {

@@ -11,18 +11,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.*
 import kotlin.math.roundToInt
 
-// SettingsView and PageGroupedFormStyle use a common scrolling column for
-// settings and detail pages. Keep labels within reach on wide desktop windows.
 @Composable
-internal fun Session.PreferenceFeed(content: LazyListScope.() -> Unit) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Box(Modifier.widthIn(max = 808.dp).fillMaxSize()) {
-            Feed(route.scroll, inset = 20, content = content)
-        }
-    }
+internal fun Session.PreferenceFeed(
+    limit: Dp = LocalPageLayout.current.formWidth, content: LazyListScope.() -> Unit,
+) {
+    Feed(route.scroll, inset = LocalPageLayout.current.inset, limit = limit, content = content)
 }
 
 @Composable
@@ -42,18 +40,22 @@ internal fun PreferenceHeading(title: String) {
 
 @Composable
 internal fun PreferenceGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Title(title, Modifier.padding(start = 6.dp, bottom = 7.dp), 15)
+    val wide = LocalPageLayout.current.wide
+    Title(title, Modifier.padding(start = 6.dp, bottom = if (wide) 10.dp else 7.dp), 15)
     Column(Modifier.fillMaxWidth().clip(panelShape).background(colors.surface)
-        .border(1.dp,colors.outlineVariant.copy(.60f),panelShape).padding(horizontal = 15.dp,vertical = 11.dp),
-        Arrangement.spacedBy(7.dp),content = content)
+        .border(1.dp,colors.outlineVariant.copy(.60f),panelShape)
+        .padding(horizontal = if (wide) 20.dp else 15.dp, vertical = if (wide) 15.dp else 11.dp),
+        Arrangement.spacedBy(if (wide) 10.dp else 7.dp),content = content)
     Spacer(Modifier.height(20.dp))
 }
 
 @Composable
-internal fun Session.PreferenceLink(page: Page, icon: ImageVector, status: String = "") {
-    Row(Modifier.fillMaxWidth().clip(small).action { go(page) }.heightIn(min = 38.dp).padding(horizontal = 9.dp),
+internal fun Session.PreferenceLink(page: Page, icon: ImageVector, status: String = "", compact: Boolean = false) {
+    val wide = LocalPageLayout.current.wide
+    Row(Modifier.fillMaxWidth().clip(small).action { go(page) }
+        .heightIn(min = if (wide && !compact) 46.dp else 38.dp).padding(horizontal = if (wide) 13.dp else 9.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, Modifier.size(18.dp), tint = colors.primary)
+        Icon(icon, null, Modifier.size(if (wide) 20.dp else 18.dp), tint = colors.primary)
         Line(page.label, Modifier.weight(1f))
         if (status.isNotBlank()) Caption(status)
         Icon(R.ChevronRight, null, Modifier.size(17.dp), tint = colors.onSurfaceVariant)
@@ -111,7 +113,8 @@ internal fun SettingSlider(label: String, value: Int, range: IntRange, suffix: S
         // Material's continuous keyboard increment is 1% of the range. It
         // rounds to zero for e.g. font sizes. Avoid thousands of ticks for MiB.
         val span = range.last - range.first
-        CodaSlider((drag ?: value).toFloat(), { drag = it.roundToInt() }, Modifier.fillMaxWidth().height(30.dp),
+        CodaSlider((drag ?: value).toFloat(), { drag = it.roundToInt() },
+            Modifier.fillMaxWidth().height(30.dp).semantics { contentDescription = label },
             valueRange = range.first.toFloat()..range.last.toFloat(),
             steps = if (span in 2..256) span - 1 else 0,
             onValueChangeFinished = {

@@ -115,7 +115,10 @@ internal fun Session.LyricSourcesPanel(onDismiss: (() -> Unit)? = null) {
                 note = safeError(e)
             }
         }
-        Column(Modifier.widthIn(max = 808.dp).fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        val layout = LocalPageLayout.current
+        val inset = if (onDismiss != null) 16.dp else layout.inset.dp
+        Column(Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = layout.formWidth)
+            .fillMaxSize().padding(horizontal = inset, vertical = 10.dp)) {
             Bar {
                 Title(if (onDismiss == null) "歌词来源" else "手动搜索歌词",Modifier.weight(1f),17)
                 Glyph(R.Tune,"来源设置",active = settings) { settings = !settings }

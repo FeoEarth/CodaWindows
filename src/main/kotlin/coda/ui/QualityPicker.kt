@@ -161,7 +161,8 @@ internal fun Session.QualityPicker(p: Playback, dismiss: () -> Unit) {
     }
     val state by online.state.collectAsState()
     val snapshot = remember { state }
-    val controller = remember {
+    var mode by audioPreference("playbackSourceMode","auto")
+    val controller = remember(mode) {
         QualityList(service,song) { player.state.value.currentId == slot && player.state.value.mixPercent == null && online.state.value == snapshot }
     }
     val jobs = rememberCoroutineScope()
@@ -174,9 +175,9 @@ internal fun Session.QualityPicker(p: Playback, dismiss: () -> Unit) {
         LaunchedEffect(Unit) { close() }
         return
     }
-    DisposableEffect(Unit) { onDispose { controller.cancel(); player.cancelSwitch(slot) } }
-    LaunchedEffect(Unit) { controller.load(player.state.value.selection) }
-    LaunchedEffect(p.resolvedPin,controller.running) {
+    DisposableEffect(controller) { onDispose { controller.cancel(); player.cancelSwitch(slot) } }
+    LaunchedEffect(controller) { controller.load(player.state.value.selection) }
+    LaunchedEffect(controller,p.resolvedPin,controller.running) {
         while (isActive) {
             controller.refresh()
             delay(2500)
@@ -185,12 +186,11 @@ internal fun Session.QualityPicker(p: Playback, dismiss: () -> Unit) {
     val metered = currentNetworkMetered()
     var normal by audioPreference("audioQuality","exhigh")
     var limited by audioPreference("audioQualityMetered","exhigh")
-    var mode by audioPreference("playbackSourceMode","auto")
     fun prefer(cost: Boolean, tier: String) {
         prefs.put(if (cost) "audioQualityMetered" else "audioQuality",tier)
         if (cost) limited = tier else normal = tier
     }
-    var requested by remember { mutableStateOf<Pair<QualityOption,Boolean>?>(null) }
+    var requested by remember(mode) { mutableStateOf<Pair<QualityOption,Boolean>?>(null) }
     LaunchedEffect(p.selection,p.switching,p.error,requested) {
         val (target,cost) = requested ?: return@LaunchedEffect
         if (!p.switching && p.selection == target.selection && p.using(target)) {
@@ -210,8 +210,8 @@ internal fun Session.QualityPicker(p: Playback, dismiss: () -> Unit) {
             player.switchFor(slot,row.selection)
         }
     }
-    val rows = remember(controller.rows,p.resolvedPin,p.resolvedProvider,p.format,p.resolvedQuality,p.decodedDurationMs,p.preview) {
-        controller.rows.map { p.evidence(song,it) }
+    val rows = remember(mode,controller.rows,p.resolvedPin,p.resolvedProvider,p.format,p.resolvedQuality,p.decodedDurationMs,p.preview) {
+        controller.rows.filter { state.allowsAudio(mode,song,it.selection.provider) }.map { p.evidence(song,it) }
     }
     val best = remember(rows) { bestQuality(rows) }
     val found = rows.filter { it.group == QualityGroup.Custom && it.verified != null && it.issue == null }
@@ -219,8 +219,8 @@ internal fun Session.QualityPicker(p: Playback, dismiss: () -> Unit) {
     val remaining = rows.filter { it.verified == null && it.issue == null && it.id !in controller.failed && !p.using(it)
         && it.selection.provider !in controller.reviews
         && (it.group != QualityGroup.Custom || it.selection.provider !in found) }
-    val custom = rows.any { it.group == QualityGroup.Custom && it.issue == null }
-    val automaticCustom = rows.any { it.group == QualityGroup.Custom && it.issue == null && it.automatic }
+    val custom = controller.rows.any { it.group == QualityGroup.Custom && it.issue == null }
+    val automaticCustom = controller.rows.any { it.group == QualityGroup.Custom && it.issue == null && it.automatic }
     val provider = when (p.resolvedProvider) {
         "local" -> if (song.sourceId == "local") "本地文件" else "已下载"
         else -> state.sources.find { it.id == p.resolvedProvider }?.name
@@ -228,7 +228,7 @@ internal fun Session.QualityPicker(p: Playback, dismiss: () -> Unit) {
     }
     val fileOnly = song.sourceId == "local"
     val scroll = rememberLazyListState()
-    var review by remember { mutableStateOf<VersionReview?>(null) }
+    var review by remember(mode) { mutableStateOf<VersionReview?>(null) }
     var preferences by remember { mutableStateOf(false) }
     val expanded = remember { mutableStateMapOf<String,Boolean>() }
     var reveal by remember { mutableStateOf<String?>(null) }

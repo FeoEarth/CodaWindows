@@ -361,7 +361,8 @@ class DesktopPlayer internal constructor(
 
     // A manual source belongs to the audible slot, including after a seek.
     private val downloadSlots = mutableMapOf<String,Selection>()
-    private fun selectionFor(item: QueueItem) = if (item.id == p.currentId) p.selection
+    private fun selectionFor(item: QueueItem) = if (item.id == p.currentId)
+        p.selection.takeIf { resolver.allowsAudio(item.song,it.provider) } ?: Selection()
         else downloadSlots[item.id] ?: Selection()
 
     private fun deck(item: QueueItem, at: Long, stream: Stream? = null,
@@ -377,7 +378,7 @@ class DesktopPlayer internal constructor(
             }
         }
         return Deck(item, selection, at, refresh, decoder, scope, onFailure, trace, excluded, preloaded = ahead, direct = direct) {
-            stream?.takeIf { it.expiresAtMs > System.currentTimeMillis() + 2000 && !refresh &&
+            stream?.takeIf { resolver.allowsAudio(item.song,it.provider) && it.expiresAtMs > System.currentTimeMillis() + 2000 && !refresh &&
                 (selection.pin.isEmpty() || selection.pin == it.pin) }
                 ?: when {
                     ahead -> resolver.preload(item.song,selection)
@@ -542,7 +543,22 @@ class DesktopPlayer internal constructor(
     }
 
     /** Only revoke a speculative deck. An overlap already submitted to the device is audible work. */
-    internal fun preloadPolicyChanged(downloaded: Song? = null) = submit(save = false) {
+    internal fun preloadPolicyChanged(downloaded: Song? = null, modeChanged: Boolean = false) = submit(save = modeChanged) {
+        if (modeChanged && !waitingForRadio && offlineScan == null) {
+            p = audible.take(p)
+            val item = p.current
+            if (item != null && item.song.sourceId != "local") {
+                val current = mixer?.primary
+                val providers = listOfNotNull(p.selection.provider, p.resolvedProvider, current?.source?.provider,
+                    candidate?.selection?.provider, candidate?.source?.provider)
+                if (providers.any { !resolver.allowsAudio(item.song,it) } ||
+                    current != null && current.source == null || candidate != null) {
+                    // Reopen at the audible time. Offsets and pins belong to the old resource.
+                    load(item,p.positionMs,p.playing)
+                    return@submit
+                }
+            }
+        }
         if (!resolver.isDisconnected() && offlineScan != null) {
             cancelOfflineScan()
             resumeOnlineAdvance()
@@ -1019,6 +1035,10 @@ class DesktopPlayer internal constructor(
         candidate?.cancel()
         candidate = null
         val item = p.current
+        if (item != null && !resolver.allowsAudio(item.song,selection.provider)) {
+            p = p.copy(switching = false,error = "所选音源不符合当前音源模式")
+            return@submit
+        }
         if (item == null || itemId == null && selection == p.selection) {
             p = p.copy(selection = selection, loading = p.playing && !drained, switching = false)
             if (p.playing && item != null && mixer == null) attach(deck(item, p.positionMs))

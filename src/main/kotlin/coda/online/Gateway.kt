@@ -184,6 +184,7 @@ internal class Gateway(val host: PluginHost, val lx: LxRegistry, override val lo
                                             shelves = if ("getSectionItems" in members && record.modes[id] == SourceMode.Enabled)
                                                 reg.exploreShelves(!account.isNullOrBlank()) else emptyList(),
                                             serviceRevision = record.revision.takeIf { manifest.services.any { spec -> spec.source == id } },
+                                            foreignAudio = reg.obj("playback.audio@1").optBoolean("foreignSongs"),
                                             signingIssue = record.signingIssue(id,account))
                                     }
                                 } catch (e: CancellationException) { throw e }

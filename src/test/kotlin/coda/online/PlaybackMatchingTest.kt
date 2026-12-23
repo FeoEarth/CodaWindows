@@ -35,6 +35,25 @@ class PlaybackMatchingTest {
         assertEquals(result,choose(annotated,result))
     }
 
+    @Test fun translationRequiresAUniqueCompatibleRecordingAndPrefersNamedHits() {
+        val song = original.copy(title = "Unknown Planet",artist = "IU",album = "Unknown Planet")
+        val korean = song.copy(sourceId = "second",id = "456",title = "이 별로부터",durationMs = 180800)
+        assertEquals(korean,choose(korean,song = song))
+        assertNull(choose(korean,korean.copy(id = "457",durationMs = 180000),song = song))
+        val named = korean.copy(id = "named",title = song.title)
+        assertEquals(named,choose(korean,named,song = song))
+        for (hit in listOf(korean.copy(title = "Different"), korean.copy(album = ""), korean.copy(album = "Unknown Planet (Live)"),
+            korean.copy(title = "이 별로부터 (Live)"), korean.copy(durationMs = 182001), korean.copy(artist = "Other"),
+            korean.copy(kind = "cloud"))) assertNull(choose(hit,song = song))
+        assertNull(choose(korean.copy(title = "이 별로부터 (2020 Remaster)"),song = song.copy(title = "Unknown Planet (2011 Remaster)")))
+        assertNull(choose(korean.copy(artist = "IU / C"),song = song.copy(artist = "IU / B")))
+        assertNull(choose(korean.copy(raw = """{"isrc":"CNABC2400002"}"""),song = song.copy(raw = """{"isrc":"CNABC2400001"}""")))
+        for (album in listOf("", "https://example.org", "Bearer token")) {
+            val metadata = PlaybackMetadata(song.copy(album = album).recording())
+            assertNull(metadata.fallbackQuery(metadata.queries()))
+        }
+    }
+
     @Test fun groupedCreditsMatchStructuredCreditsInBothDirections() {
         val duet = original.copy(title = "有点甜", artist = "汪苏泷 / By2", album = "万有引力", durationMs = 235200)
         val reversed = duet.copy(title = "有点甜(电视剧《微微一笑很倾城》插曲)", artist = "BY2 / 汪苏泷",

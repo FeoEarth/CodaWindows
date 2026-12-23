@@ -13,6 +13,7 @@ data class Source(
     val serviceRevision: Long? = null,
     val shelves: List<ExploreShelf> = emptyList(),
     val signingIssue: AccessIssue? = null,
+    val foreignAudio: Boolean = false,
 ) {
     val canBrowseShelves get() = "getSectionItems" in members && ("getShelves" in members || shelves.isNotEmpty())
 }
@@ -33,6 +34,14 @@ data class PlatformState(
     val accounts: List<Account> = emptyList(), val subscriptions: List<String> = emptyList(),
     val indexes: Map<String, ExtensionIndex> = emptyMap(),
 )
+// Classify the audio provider, not a catalog used by an LX script to look up a track ID.
+internal fun PlatformState.allowsAudio(mode: String, song: Song, provider: String): Boolean {
+    if (provider.isBlank() || provider == "local" || mode !in setOf("custom","official")) return true
+    val custom = provider.startsWith("lx:") ||
+        provider != song.sourceId && sources.any { it.id == provider && it.foreignAudio }
+    return custom == (mode == "custom")
+}
+
 enum class Category { SONG, PLAYLIST, ARTIST, ALBUM, SCENE, SHELF }
 data class Entry(
     val sourceId: String, val category: Category, val id: String, val title: String,

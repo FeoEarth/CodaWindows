@@ -85,11 +85,17 @@ private val recordingOrder = compareByDescending<LyricMatch> { it.confidence == 
 // Keep the same evidence order when the listener reviews versions. Retain
 // rejected versions at the end of the list for manual selection only.
 internal fun PlaybackMetadata.rankedVersions(hits: List<Song>): List<Pair<Song,LyricMatch?>> =
-    hits.filter(Song::publicRecording).map { it to match(PlaybackMetadata(it.recording())) }
-        .sortedWith(compareBy(nullsLast(recordingOrder)) { it.second })
+    hits.filter(Song::publicRecording).map { song ->
+        val other = PlaybackMetadata(song.recording())
+        // Translations tie regardless of duration delta. Any named match ranks first.
+        val evidence = match(other) ?: if (translatedTitleCandidate(other)) translated else null
+        song to evidence
+    }.sortedWith(compareBy(nullsLast(recordingOrder)) { it.second })
+
+private val translated = LyricMatch(0.0,LyricConfidence.Metadata)
 
 /** A tie is conclusive. A broader search must not silently break it. */
-private class RecordingResult(val top: List<Song>) {
+private class RecordingResult(val top: List<Song>, val translation: Boolean) {
     val song = top.singleOrNull()
 }
 
@@ -97,7 +103,7 @@ private fun PlaybackMetadata.rank(hits: List<Song>): RecordingResult? {
     val versions = rankedVersions(hits.take(PLAYBACK_CANDIDATES))
     val score = versions.firstOrNull()?.second ?: return null
     val top = versions.takeWhile { (_,other) -> other != null && recordingOrder.compare(other,score) == 0 }
-    return RecordingResult(top.map { it.first }.distinctBy { it.id })
+    return RecordingResult(top.map { it.first }.distinctBy { it.id },score === translated)
 }
 
 internal fun playbackRecording(track: Track, hits: List<Song>): Song? =
@@ -157,22 +163,23 @@ internal class PlaybackMatching(private val gate: Gateway, private val sourceOrd
     private suspend fun search(target: MatchCatalog, metadata: PlaybackMetadata, query: String): RecordingResult? {
         currentCoroutineContext().ensureActive()
         val hits = catalog.playbackCandidates(target,query)
-        metadata.rank(hits)?.let { return it }
-        if ("getSongs" !in gate.source(target.id).members) return null
+        val ready = metadata.rank(hits)
+        if (ready?.translation == false || "getSongs" !in gate.source(target.id).members) return ready
         val missing = hits.filter { song ->
-            song.kind == "song" && (song.title.isBlank() || song.artist.isBlank() || song.durationMs <= 0) &&
+            song.kind == "song" && (song.title.isBlank() || song.artist.isBlank() || song.durationMs <= 0 || song.album.isBlank()) &&
                 !song.privateMetadata() && metadata.canComplete(song.recording())
         }.associateBy { it.id }
-        if (missing.isEmpty()) return null
+        if (missing.isEmpty()) return ready
         val owner = gate.owner(target.id)
         target.checkCurrent(gate)
         val account = target.identity.third
         val details = gate.call(target.id,"getSongs",JSONArray(missing.values.map(Song::wire)),account = account,expected = owner)
             .array().rows().filter { it.text("id") in missing }.groupBy { it.text("id") }
-        return metadata.rank(missing.values.mapNotNull { item ->
+        val completed = missing.values.mapNotNull { item ->
             val row = details[item.id]?.singleOrNull() ?: return@mapNotNull null
             row.song(target.id,account,owner.installation).takeIf { it.completes(item) }
-        })
+        }
+        return metadata.rank(ready?.top.orEmpty() + completed)
     }
 
     private fun Song.completes(hit: Song): Boolean {
@@ -201,6 +208,7 @@ internal class PlaybackMatching(private val gate: Gateway, private val sourceOrd
             val metadata = PlaybackMetadata(track)
             val queries = metadata.queries()
             val hit = queries.firstNotNullOfOrNull { search(target,metadata,it) }
+                ?: metadata.fallbackQuery(queries)?.let { search(target,metadata,it) }
             currentCoroutineContext().ensureActive()
             target.checkCurrent(gate)
             if (gate.log?.detailed == true) {

@@ -95,6 +95,7 @@ internal class Streams(
 
     override lateinit var inspect: suspend (Stream) -> QualityFacts
     var mode: () -> String = { "auto" }
+    override fun allowsAudio(song: Song, provider: String) = gate.state.value.allowsAudio(mode(),song,provider)
     private val matching = PlaybackMatching(gate) { sourceOrder() }
     private val history = SourceHistory()
 
@@ -278,6 +279,7 @@ internal class Streams(
 
     private fun checkRow(song: Song,row: QualityOption) {
         val id = row.selection.provider
+        require(allowsAudio(song,id)) { "所选音源不符合当前音源模式" }
         val origin = gate.playbackOrigin(song)
         require(origin != null && (id != song.sourceId || origin == PlaybackOrigin.Current))
         require(row.issue == null && binding(id) == row.revision)
@@ -302,6 +304,7 @@ internal class Streams(
     override suspend fun query(song: Song,row: QualityOption,version: Song?): QualityOption = withContext(Dispatchers.IO) {
         val started = System.nanoTime()
         val choice = row.selection
+        require(allowsAudio(song,choice.provider)) { "所选音源不符合当前音源模式" }
         if (!row.cached) checkRow(song,row)
         if (version != null) {
             require(!row.cached && row.group == QualityGroup.Platform && version.sourceId == choice.provider &&
@@ -316,6 +319,7 @@ internal class Streams(
         val facts = checked.copy(verificationMs = (System.nanoTime() - started) / 1_000_000L)
         currentCoroutineContext().ensureActive()
         if (!row.cached) checkRow(song,row)
+        check(allowsAudio(song,stream.provider)) { "音源模式已更改" }
         val answer = copies(song).firstOrNull { it.value.stream.pin == stream.pin }?.value
         if (answer != null) answer.facts = facts
         else check(!row.cached && cache.valid(stream.url)) { "音频授权已失效，请重新查询" }
@@ -387,6 +391,10 @@ internal class Streams(
 
     private suspend fun route(song: Song, selection: Selection, refresh: Boolean, ahead: Boolean,
                               excluded: Set<String> = emptySet()): Stream {
+        if (!allowsAudio(song,selection.provider)) {
+            require(!ahead)
+            return route(song,Selection(),refresh,false,excluded)
+        }
         val localChoice = selection.provider == "local"
         if ((localChoice || selection == Selection()) && "local" !in excluded) {
             val file = downloaded(song).firstOrNull { selection.pin.isEmpty() || selection.pin == downloadChoice(it.id).pin }
@@ -559,6 +567,7 @@ internal class Streams(
         val id = selection.provider.ifBlank { source }
         val custom = gate.lx.owns(id)
         val foreign = source != id
+        if (!download) require(allowsAudio(song,id)) { "所选音源不符合当前音源模式" }
         val origin = checkNotNull(gate.playbackOrigin(song)) { "歌曲来源或账号已变更，请重新搜索" }
         check(origin == PlaybackOrigin.Current || foreign && !download && !ahead) { "原平台不可用" }
         val owner = binding(id)
@@ -715,6 +724,7 @@ internal class Streams(
             }
         }
         checkBinding()
+        if (!download) check(allowsAudio(song,id)) { "音源模式已更改" }
         // Automatic external sources compete on decoded quality, including
         // previously cached URLs from manual queries that lack measurements.
         if (automatic && (custom || meta.optBoolean("foreignSongs"))) {

@@ -103,7 +103,32 @@ class QishuiMatchingTest {
         }
     }
 
+    @Test fun translatedTitleFallsBackToArtistForBothLxAndPlatform() =
+        fixture(maxSearches = 3, queries = listOf("Unknown Planet IU","Unknown Planet","IU"),
+            hits = "...(searches < 3 ? [] : [{...song,title:'이 별로부터',artists:['IU'],album:'Unknown Planet'}])") { _,streams,_ ->
+            val song = original.copy(title = "Unknown Planet",artist = "IU",album = "Unknown Planet")
+            assertTrue(streams.resolve(song,Selection(),false).provider.startsWith("lx:"))
+            streams.mode = { "official" }
+            assertEquals("qishui",streams.resolve(song,Selection("standard","qishui"),false).provider)
+        }
+
+    @Test fun changedModeIgnoresThePreviousVerifiedSourceAndRejectsItsProbes() =
+        fixture(maxSearches = 1) { gate,streams,_ ->
+            streams.mode = { "official" }
+            val row = streams.inventory(original).single { it.group == QualityGroup.Platform }
+            val pinned = streams.query(original,row).selection
+            assertTrue(pinned.pin.isNotEmpty())
+            streams.mode = { "custom" }
+            assertFailsWith<IllegalArgumentException> { streams.query(original,row) }
+            val lx = streams.resolve(original,pinned,false)
+            assertEquals(gate.lx.list().single().id,lx.provider)
+            assertEquals(lx.provider,streams.resolve(original,pinned.copy(pin = "expired"),true).provider)
+            streams.mode = { "official" }
+            assertEquals("qishui",streams.resolve(original,Selection("320k",lx.provider,lx.pin),false).provider)
+        }
+
     @Test fun missingAlbumCanStillMatchTheOnlyStudioRecordingForPlayback() = fixture { _,streams,_ ->
+        streams.mode = { "auto" }
         val stream = streams.resolve(original,Selection("standard","qishui"),false)
         assertEquals("qishui",stream.provider)
         assertEquals(180300L,stream.durationMs)
@@ -139,6 +164,7 @@ class QishuiMatchingTest {
             gate.refresh()
             val stream = streams.resolve(song,Selection(),false)
             assertEquals(gate.lx.list().single().id,stream.provider)
+            streams.mode = { "auto" }
             assertEquals("qishui",streams.resolve(song,Selection("standard","qishui"),false).provider)
             assertFails { streams.resolve(song,Selection("standard","netease"),false) }
             gate.host.enable("netease",true)
@@ -266,7 +292,9 @@ class QishuiMatchingTest {
         fixture(maxSearches = 1, hits = "{...song,artists:[{name:'乙'},{name:'甲'}]}") { _,streams,_ ->
             val song = original.copy(title = "离岸（电视剧《海》片尾曲）", artist = "甲&乙",
                 raw = """{"artists":[{"name":"甲&乙"}],"data":{"private":"not a search term"}}""")
+            streams.mode = { "auto" }
             assertEquals("qishui",streams.resolve(song,Selection("standard","qishui"),false).provider)
+            streams.mode = { "custom" }
             assertTrue(streams.resolve(song,Selection(),false).provider.startsWith("lx:"))
         }
 
@@ -275,6 +303,7 @@ class QishuiMatchingTest {
             hits = "...(searches === 1 ? [{...song,title:'Offshore (Live)'}] : [song])") { _,streams,_ ->
             val song = original.copy(title = "Offshore", raw = """{"aliases":["离岸","第三个名字"]}""")
             assertTrue(streams.resolve(song,Selection(),false).provider.startsWith("lx:"))
+            streams.mode = { "auto" }
             assertEquals("qishui",streams.resolve(song,Selection("standard","qishui"),false).provider)
         }
 
@@ -282,6 +311,7 @@ class QishuiMatchingTest {
         fixture(maxSearches = 2, queries = listOf("离岸 Alpha","离岸 甲"),
             hits = "...(searches === 1 ? [] : [song])") { _,streams,_ ->
             val song = original.copy(artist = "Alpha", raw = """{"artists":[{"name":"Alpha","aliases":["甲"]}]}""")
+            streams.mode = { "auto" }
             assertEquals("qishui",streams.resolve(song,Selection("standard","qishui"),false).provider)
         }
 
@@ -290,17 +320,20 @@ class QishuiMatchingTest {
             hits = "...(searches === 1 ? [{...song,artists:['乙']}] : [{...song,id:'live',title:'离岸 (Live)'},song])") { _,streams,_ ->
             val song = original.copy(sourceId = "qishui")
             assertTrue(streams.resolve(song,Selection(),false).provider.startsWith("lx:"))
+            streams.mode = { "auto" }
             assertEquals("netease",streams.resolve(song,Selection("standard","netease"),false).provider)
         }
 
     @Test fun aTitleOnlySearchStillRejectsOtherSingersAndVersions() =
-        fixture(maxSearches = 2, queries = listOf("离岸 甲","离岸"),
+        fixture(maxSearches = 3, queries = listOf("离岸 甲","离岸","甲 原专辑"),
             hits = "...(searches === 1 ? [] : [{...song,artists:['乙']},{...song,title:'离岸 (伴奏)'}])") { _,streams,_ ->
+            streams.mode = { "auto" }
             assertFailsWith<RecordingUnavailable> { streams.resolve(original,Selection("standard","qishui"),false) }
         }
 
     @Test fun tiedSearchCannotBeBypassedWithAnAliasOrAnotherTier() =
         fixture(maxSearches = 1, hits = "song,{...song,id:'other'}") { _,streams,_ ->
+            streams.mode = { "auto" }
             val song = original.copy(raw = """{"aliases":["Offshore"]}""")
             for (quality in listOf("standard","exhigh")) {
                 val failure = assertFailsWith<RecordingUnavailable> {
@@ -313,6 +346,7 @@ class QishuiMatchingTest {
 
     @Test fun explicitlyChosenRecordingUsesItsOwnVerifiedPinWithoutResolvingTheTieForLaterPlays() =
         fixture(maxSearches = 1, hits = "{...song,id:'cover',artists:['乙']},song,{...song,id:'other'},song") { gate,streams,cache ->
+            streams.mode = { "auto" }
             val row = streams.inventory(original).single { it.group == QualityGroup.Platform }
             val failed = assertFailsWith<RecordingUnavailable> { streams.query(original,row) }
             assertTrue(failed.ambiguous)
@@ -334,6 +368,7 @@ class QishuiMatchingTest {
 
     @Test fun manualSelectionRejectsMismatchesChangedBindingsAndPrivateTracksBeforeAudioLookup() =
         fixture(maxSearches = 0) { gate,streams,_ ->
+            streams.mode = { "auto" }
             val row = streams.inventory(original).single { it.group == QualityGroup.Platform }
             val hit = original.copy(sourceId = "qishui", id = trackId, installation = gate.snapshot("qishui").first)
             for (bad in listOf(hit.copy(title = "离岸 (伴奏)"),hit.copy(artist = "乙"),hit.copy(durationMs = 250000),
@@ -352,14 +387,17 @@ class QishuiMatchingTest {
                 if (items.length !== 1 || items[0].id !== song.id) throw Error('wrong lookup')
                 return [{...song,id:'wrong',title:'另一首'},song]
             """) { _,streams,_ ->
+            streams.mode = { "auto" }
             assertEquals("qishui",streams.resolve(original,Selection("standard","qishui"),false).provider)
+            streams.mode = { "custom" }
             assertTrue(streams.resolve(original,Selection(),false).provider.startsWith("lx:"))
         }
 
     @Test fun supplementalMetadataCannotOverwriteAnExplicitVersionOrReturnAPrivateTrack() =
         fixture(hits = "{...song,title:'离岸 (Live)',durationMs:0},{id:'cloud',title:'离岸'}",
-            queries = listOf("离岸 甲","离岸"), maxSearches = 2,
+            queries = listOf("离岸 甲","离岸","甲 原专辑"), maxSearches = 3,
             details = "return [song,{...song,id:'cloud',privateCloud:true}]") { _,streams,_ ->
+            streams.mode = { "auto" }
             val failure = assertFailsWith<RecordingUnavailable> {
                 streams.resolve(original,Selection("standard","qishui"),false)
             }
@@ -367,21 +405,24 @@ class QishuiMatchingTest {
         }
 
     @Test fun supplementalMetadataCannotEraseAConflictingRecordingCode() =
-        fixture(hits = "{...song,durationMs:0,isrc:'CNABC2400002'}",queries = listOf("离岸 甲","离岸"),maxSearches = 2) { _,streams,_ ->
+        fixture(hits = "{...song,durationMs:0,isrc:'CNABC2400002'}",queries = listOf("离岸 甲","离岸","甲 原专辑"),maxSearches = 3) { _,streams,_ ->
+            streams.mode = { "auto" }
             val song = original.copy(raw = """{"isrc":"CNABC2400001"}""")
             assertFailsWith<RecordingUnavailable> { streams.resolve(song,Selection("standard","qishui"),false) }
         }
 
     @Test fun detailLookupCannotChangeAnIdentifiedRecordingEvenWhenTheOriginalHasNoCode() =
         fixture(hits = "{id:song.id,isrc:'CNABC2400002'}",
-            queries = listOf("离岸 甲","离岸"), maxSearches = 2,
+            queries = listOf("离岸 甲","离岸","甲 原专辑"), maxSearches = 3,
             details = "return [{...song,data:{isrc:'CNABC2400001'}}]") { _,streams,_ ->
+            streams.mode = { "auto" }
             assertFailsWith<RecordingUnavailable> { streams.resolve(original,Selection("standard","qishui"),false) }
         }
 
     @Test fun temporaryLookupFailureDoesNotPoisonTheNextSearch() =
         fixture(hits = "{id:song.id}",maxSearches = 2,
             details = "if (searches === 1) throw Error('temporary failure'); return [song]") { _,streams,_ ->
+            streams.mode = { "auto" }
             val selection = Selection("standard","qishui")
             assertFailsWith<PluginFailure> { streams.resolve(original,selection,false) }
             assertEquals("qishui",streams.resolve(original,selection,false).provider)
@@ -389,6 +430,7 @@ class QishuiMatchingTest {
 
     @Test fun deniedSearchIsNotOfferedAndInvalidatesThePreviouslyMatchedCatalog() =
         fixture { gate,streams,_ ->
+            streams.mode = { "auto" }
             assertEquals("qishui",streams.resolve(original,Selection("standard","qishui"),false).provider)
             gate.host.grants("qishui",grants.copy(deniedFeatures = setOf("search")))
             gate.refresh()
@@ -399,6 +441,7 @@ class QishuiMatchingTest {
 
     @Test fun contradictoryAudioDurationCannotPlayACompletelyDifferentRecording() =
         fixture(audioDuration = "246000") { _,streams,_ ->
+            streams.mode = { "auto" }
             val failure = assertFailsWith<IllegalArgumentException> {
                 streams.resolve(original,Selection("standard","qishui"),false)
             }
@@ -407,6 +450,7 @@ class QishuiMatchingTest {
 
     @Test fun reviewedPreviewDoesNotPassAsAFullSong() =
         fixture(hits = "song,{...song,id:'other'}",audioDuration = "30000") { _,streams,_ ->
+            streams.mode = { "auto" }
             val row = streams.inventory(original).single { it.group == QualityGroup.Platform }
             val hits = assertFailsWith<RecordingUnavailable> { streams.query(original,row) }.alternatives
             val failure = assertFailsWith<IllegalArgumentException> { streams.query(original,row,hits.first()) }
@@ -419,8 +463,10 @@ class QishuiMatchingTest {
             gate.host.mode("qq","qq",SourceMode.MatchOnly)
             gate.refresh()
             val song = original.copy(artist = "甲 / 乙")
+            streams.mode = { "auto" }
             assertEquals("qq",streams.resolve(song,Selection("standard","qq"),false).provider)
             assertEquals("qq",streams.resolve(song,Selection("exhigh","qq"),false).provider)
+            streams.mode = { "custom" }
             assertTrue(streams.resolve(song,Selection(),false).provider.startsWith("lx:"))
         }
 
@@ -624,7 +670,9 @@ class QishuiMatchingTest {
 
     @Test fun alternateVersionsAndAmbiguousRecordingsAreNeverSentToTheScript() =
         fixture(hits = "song,{...song,id:'2'},{...song,id:'3',title:'离岸 (Live)'}") { _,streams,_ ->
+            streams.mode = { "auto" }
             assertFails { streams.resolve(original,Selection("standard","qishui"),false) }
+            streams.mode = { "custom" }
             assertFails { streams.resolve(original,Selection(),false) }
         }
 

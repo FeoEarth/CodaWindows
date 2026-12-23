@@ -77,6 +77,7 @@ fun interface Resolver {
     suspend fun resolve(song: Song, selection: Selection, refresh: Boolean): Stream
     // Only a confirmed disconnect enables the offline queue. The flag is read
     // on the output thread, availability checks run on an interruptible worker.
+    fun allowsAudio(song: Song, provider: String): Boolean = true
     fun isDisconnected(): Boolean = false
     fun availableOffline(song: Song, selection: Selection): Boolean = song.sourceId == "local"
     // Automatic playback failed at startup or after a renewal. Try another

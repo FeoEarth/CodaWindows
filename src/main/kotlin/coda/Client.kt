@@ -99,7 +99,7 @@ internal class Client(
                 "audioQualityMetered" -> streams.metered
                 else -> true
             }
-            if (relevant) player.preloadPolicyChanged()
+            if (relevant) player.preloadPolicyChanged(modeChanged = event.key == "playbackSourceMode")
         }
         if (group != null) log.event("settings.$group.changed")
     }

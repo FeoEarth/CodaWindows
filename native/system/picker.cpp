@@ -70,8 +70,11 @@ HRESULT pick(HWND owner, Event event, LPCWSTR title, bool folder, bool multi,
     if (FAILED(hr = dialog->SetOptions(flags))) return hr;
     if (FAILED(hr = dialog->SetTitle(title))) return hr;
     if (!folder && *pattern) {
-        COMDLG_FILTERSPEC filter{pattern,pattern};
-        if (FAILED(hr = dialog->SetFileTypes(1,&filter))) return hr;
+        const auto label = wcsstr(pattern, L"*.mp3") ? L"音频文件" :
+            wcsstr(pattern, L"*.codaplug") ? L"插件与音源" :
+            !wcscmp(pattern, L"*.json") ? L"JSON 文件" : pattern;
+        COMDLG_FILTERSPEC filters[] = {{label, pattern}, {L"所有文件", L"*.*"}};
+        if (FAILED(hr = dialog->SetFileTypes(save ? 1 : 2, filters))) return hr;
     }
     if (save) {
         if (FAILED(hr = dialog->SetFileName(save))) return hr;

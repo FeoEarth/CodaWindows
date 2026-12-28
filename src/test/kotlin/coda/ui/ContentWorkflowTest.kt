@@ -104,6 +104,9 @@ class ContentWorkflowTest {
         val b = Tier(Selection("lossless", "other"), "无损")
         val c = Tier(Selection("lossless", "native", "playback"), "无损")
         assertEquals(listOf(a), downloadChoices(song, listOf(a, b, c, a)))
+        val restricted = a.copy(restriction = "未授权")
+        assertNull(defaultDownloadChoice(listOf(restricted), "standard"))
+        assertEquals(a, defaultDownloadChoice(listOf(restricted, a), "standard"))
     }
 
     @Test fun libraryShowsLikesThenOwnedThenSavedPlaylists() {

@@ -53,10 +53,11 @@ internal fun PluginLinks(dismiss: () -> Unit, submit: (List<String>) -> Unit) {
             ReviewText("支持插件包、订阅和 LX 音源。每行一个公网直链，最多 ${PLUGIN_BATCH_LIMIT} 条。")
             LaunchedEffect(focus) { focus.requestFocus() }
             ReviewEditor(text, "https://…/plugin.codaplugin\nhttps://…/index.json", Modifier.focusRequester(focus),
-                onLoginPaste = { rejected = LOGIN_PASTE_HINT; text = "" }) {
+                onLoginPaste = { rejected = LOGIN_PASTE_HINT }) {
                 rejected = if (it.length > LINK_INPUT_LIMIT) "内容过长，请分批导入" else ""
-                text = if (rejected.isEmpty()) it else ""
+                if (rejected.isEmpty()) text = it
             }
+            if (rejected.isNotEmpty()) Pill("放弃本次粘贴") { rejected = "" }
             ReviewText("推荐 HTTPS。HTTP 直链可一次确认，仅限本次读取插件包和 LX 脚本。重复链接只读取一次。")
         }
         ReviewActions("读取并审核", { submit(links) }, dismiss,

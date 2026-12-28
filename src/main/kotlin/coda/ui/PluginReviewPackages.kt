@@ -110,7 +110,7 @@ internal fun ReviewPackages(request: PackageReview, defaults: Set<ImportDefault>
                             }
                             when(tab) {
                                 0 -> Overview(page) { error = "" }
-                                1 -> Permissions(page, guide)
+                                1 -> Permissions(page, guide) { tab = 2 }
                                 2 -> Network(page) { error = "" }
                                 3 -> Batch(pages,selected,::focus)
                             }
@@ -245,11 +245,12 @@ private fun Overview(page: ReviewDraft, onEdit: () -> Unit) {
 }
 
 @Composable
-private fun Permissions(page: ReviewDraft, guide: AccessIssue?) {
+private fun Permissions(page: ReviewDraft, guide: AccessIssue?, network: () -> Unit) {
     val first = page.guidedFeatures(guide)
     if (guide == null) GrantPresets(listOf(page))
     else ReviewGroup("权限引导") {
         ReviewText(guide.steps(lx = false))
+        if ("net" in page.permissions) Pill("查看网络地址", onClick = network)
         first.forEach { key -> FeatureToggle(page,key) }
     }
     ReviewGroup("插件可以使用") {
@@ -277,17 +278,38 @@ private fun FeatureToggle(page: ReviewDraft, key: String) {
 
 @Composable
 private fun HttpAccess(page: ReviewDraft, onEdit: () -> Unit, overview: Boolean = false) {
-    if (page.permissions["net"] != true || page.httpTargets.isEmpty()) return
+    if (page.permissions["net"] != true) return
     val api = remember(page, page.origins) { page.selectedOrigins(false) }
     val audio = remember(page, page.media) { page.selectedOrigins(true) }
     val targets = page.manifest.extensions.network
-    ReviewGroup("HTTP 地址") {
-        ReviewWarning("HTTP 内容可能被窃听或篡改。请只勾选信任的地址。")
+    if (overview && page.httpMode == HttpMode.Ask && page.httpTargets.isEmpty() && page.deniedHttp.isEmpty() &&
+        api.none { it.startsWith("http://") } && audio.none { it.startsWith("http://") }) {
+        var expanded by remember(page) { mutableStateOf(false) }
+        Disclosure("HTTP 按地址询问 · 查看风险与选项", expanded) { expanded = !expanded }
+        if (!expanded) return
+    }
+    ReviewGroup("HTTP 访问") {
+        HttpOptions(page.httpMode, title = false) { page.httpMode = it; onEdit() }
+        if (page.deniedHttp.isNotEmpty()) {
+            var showDenied by remember { mutableStateOf(false) }
+            Disclosure("已拒绝的 HTTP 地址（${page.deniedHttp.size} 个）", showDenied) { showDenied = !showDenied }
+            if (showDenied) {
+                OriginHistory("拒绝", page.deniedHttp, page.resetHttpDenials, page.forgetHttp, {
+                    page.forgetHttp = it
+                    onEdit()
+                }) {
+                    page.resetHttpDenials = it
+                    onEdit()
+                }
+            }
+        }
+        if (page.httpMode != HttpMode.Ask) return@ReviewGroup
         val suggested = page.httpSuggestions
         if (suggested.isNotEmpty()) {
             val hint = if (page.features["playback"] == true && suggested.any { it in targets.inferred })
                 "按插件申请勾选。仅在脚本中发现的地址将同时允许访问和播放。"
             else "按插件申请勾选，可在下方单独调整。"
+            HttpPreview(suggested)
             ReviewToggle("一键允许所列 HTTP 地址（${suggested.size} 个）", page.allHttpSelected(api, audio), hint) {
                 page.setAllHttp(it)
                 onEdit()
@@ -340,7 +362,7 @@ private fun Network(page: ReviewDraft, onEdit: () -> Unit) {
     ReviewGroup("额外的网络地址") {
         val extra = targets.declared - page.httpTargets.toSet()
         if (extra.isNotEmpty()) ReviewText("插件请求以下地址，请核实后手动添加\n" + extra.joinToString("\n"))
-        ReviewText("每行只填协议、域名和可选端口。HTTP 会明文传输数据。")
+        ReviewText("每行只填协议、域名和可选端口。禁止 HTTP 时仅保存 HTTPS 地址。")
         ReviewEditor(page.origins,"https://api.example.org") { page.origins=it; onEdit() }
     }
     if ("playback" in page.available) ReviewGroup("音频地址") {
@@ -418,20 +440,21 @@ private fun GrantPresets(selected: List<ReviewDraft>, batch: Boolean = false) {
 
 @Composable
 private fun BatchHttp(selected: List<ReviewDraft>) {
-    val http = selected.filter { it.permissions["net"] == true && it.httpSuggestions.isNotEmpty() }
+    val online = selected.filter { it.permissions["net"] == true }
+    if (online.isEmpty()) return
+    HorizontalDivider(color = colors.outlineVariant)
+    HttpOptions(online.map { it.httpMode }.distinct().singleOrNull(), batch = true) { mode ->
+        online.forEach { it.httpMode = mode }
+    }
+    val http = online.filter { it.httpMode == HttpMode.Ask && it.httpSuggestions.isNotEmpty() }
     if (http.isNotEmpty()) {
         HorizontalDivider(color = colors.outlineVariant)
         val total = http.sumOf { it.httpSuggestions.size }
         val all = http.all { it.allHttpSelected(it.selectedOrigins(false), it.selectedOrigins(true)) }
+        HttpPreview(http.flatMap { p -> p.httpSuggestions.map { reviewLabel(p.manifest.name) + " · " + it } })
         ReviewToggle("一键允许各自所列 HTTP 地址（$total 个）", all,
             "包含脚本中发现的地址，允许播放时也可用于音频。明文 HTTP 可能被窃听或篡改。") { on ->
             http.forEach { it.setAllHttp(on) }
-        }
-        var show by remember { mutableStateOf(false) }
-        Disclosure("查看每个插件的 HTTP 地址", show) { show = !show }
-        if (show) http.forEach { page ->
-            ReviewText(reviewLabel(page.manifest.name), true)
-            ReviewText(page.httpSuggestions.sorted().joinToString("\n"))
         }
     }
 }

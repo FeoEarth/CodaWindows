@@ -46,6 +46,8 @@ internal data class AddressGrant(
 
 internal typealias AddressBook = Map<String, AddressGrant>
 
+internal fun AddressBook.legacyHttpMode() = if (values.any { it.cleartext == true }) HttpMode.Ask else HttpMode.Blocked
+
 internal fun AddressBook.encodeAddresses() = JSONArray(values.map(AddressGrant::encode))
 
 internal fun JSONArray.readAddresses(): AddressBook = objects().map { row ->
@@ -76,4 +78,20 @@ internal fun migratePluginAddresses(hosts: Set<String>, api: Set<String>, media:
         val audio = true.takeIf { host in media }
         if (http != null || audio != null) put(url.originKey(), AddressGrant(url.originKey(), publicAccess = http, cleartext = http ?: audio, audio = audio))
     }
+}
+
+internal fun PluginGrants.decideHttp(origin: String, media: Boolean, choice: AddressChoice): PluginGrants {
+    require(httpMode == HttpMode.Ask && origin.startsWith("http://"))
+    require(choice != AddressChoice.PublicHttps)
+    if (choice == AddressChoice.PublicHttp) return copy(httpMode = HttpMode.Public)
+    require(origin in addresses || addresses.keys.count { it.startsWith("http://") } < 256) {
+        "HTTP 地址记录已满，请在插件权限中清理"
+    }
+    val rule = addresses[origin] ?: AddressGrant(origin)
+    val next = when {
+        choice == AddressChoice.Deny -> AddressGrant.deny(origin)
+        media -> rule.copy(cleartext = true, audio = true)
+        else -> rule.copy(cleartext = true, publicAccess = true)
+    }
+    return copy(addresses = addresses.changed(next))
 }

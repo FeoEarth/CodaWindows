@@ -98,6 +98,11 @@ internal class Navigation {
     }
     fun push(next: Route) {
         if (route.matches(next) && next.page != Page.Search) return
+        if (next.page == Page.Settings && stack.any { it.page == Page.Settings }) {
+            while (stack.last().page != Page.Settings) stack.removeLast()
+            route = stack.last()
+            return
+        }
         if (stack.size >= 32) stack.removeAt(1)
         stack.addLast(next)
         route = next
@@ -193,7 +198,7 @@ internal fun Flow<Playback>.distinctSongs() =
 
 internal val LocalSession = staticCompositionLocalOf<Session?> { null }
 
-internal class Session(val app: Desktop, val window: Window, val scope: CoroutineScope,
+internal class Session(val app: Desktop, val window: Window, val scope: CoroutineScope, val showMain: () -> Unit,
                        val nav: Navigation = Navigation(), val aggregation: AggregatePreferences = AggregatePreferences(app.preferences)) {
     val player = app.player
     val library = app.library
@@ -389,9 +394,11 @@ internal class Session(val app: Desktop, val window: Window, val scope: Coroutin
     var selectionRows: (() -> List<Song>?)? = null
     val commands = Commands(prefs)
     var binding by mutableStateOf<Command?>(null)
+    var lyricToolFocus by mutableStateOf(false)
     var lyricLock by mutableStateOf(prefs.getBoolean("ui.lyricLock", false))
         private set
     fun lockLyrics(locked: Boolean) {
+        if (locked) lyricToolFocus = false
         lyricLock = locked
         prefs.putBoolean("ui.lyricLock", locked)
     }
@@ -399,6 +406,11 @@ internal class Session(val app: Desktop, val window: Window, val scope: Coroutin
     var lyricOpacity by mutableIntStateOf(prefs.getInt("ui.lyricOpacity", 75).coerceIn(0,100))
     var lyricDouble by mutableStateOf(prefs.getBoolean("ui.lyricDouble", true))
     var overlaySize by mutableIntStateOf(prefs.getInt("ui.overlaySize", 26).coerceIn(14, 64))
+        private set
+    fun changeOverlaySize(size: Int) {
+        overlaySize = size.coerceIn(14, 64)
+        prefs.putInt("ui.overlaySize", overlaySize)
+    }
     var cardMode by mutableStateOf(false)
     var queue by mutableStateOf(false)
     var full by mutableStateOf(false)
@@ -491,10 +503,10 @@ internal class Session(val app: Desktop, val window: Window, val scope: Coroutin
         return true
     }
 
-    fun notify(text: String) {
+    fun notify(text: String, scan: ScanResult? = null) {
         if (text.isBlank()) return
         dismissal?.cancel()
-        val next = Notice(text)
+        val next = Notice(text, scan)
         notice = next
         dismissal = scope.launch {
             delay(next.durationMs)
@@ -596,30 +608,39 @@ internal class Session(val app: Desktop, val window: Window, val scope: Coroutin
 
     var scanResult by mutableStateOf<ScanResult?>(null)
     private var scanGeneration = 0L
-    private var scanNotice: Notice? = null
 
     fun clearScanNotice() {
-        if (notice === scanNotice) notice = null
-        scanNotice = null
+        if (notice?.scan != null) notice = null
     }
 
-    fun scan(paths: List<String> = emptyList()) {
+    fun scan(paths: List<String> = emptyList(), offerPlayback: Boolean = false, ignored: Int = 0, retry: Boolean = false) {
         val generation = ++scanGeneration
         launchWork("", owner = scope) {
             clearScanNotice()
-            val result = ScanResult(library.scanReport(paths))
+            val report = if (retry) library.retryScan(paths) else library.scanReport(paths)
+            val result = ScanResult(report, offerPlayback, ignored)
             if (scope.isActive && generation == scanGeneration) {
                 scanResult = result
-                if (route.page != Page.Library || full) {
+                if ((route.page != Page.Library && route.page != Page.LocalSettings) || full) {
                     val hint = if (result.failures.isEmpty()) "" else "\n可在音乐库查看并重试失败项"
-                    notify(result.summary + hint)
-                    scanNotice = notice
+                    notify(result.summary + hint, result)
                 }
             }
         }
     }
 
     fun importFolder() = choose("添加音乐文件夹", directory = true, multi = true) { scan(it) }
+
+    private fun plainSpace(e: KeyEvent) = e.key == Key.Spacebar && !e.isAltPressed && !e.isCtrlPressed &&
+        !e.isShiftPressed && !e.isMetaPressed
+
+    // Let a focused Compose control consume Space before falling back to playback.
+    fun unhandledSpace(e: KeyEvent): Boolean {
+        if (!plainSpace(e) || e.type != KeyEventType.KeyDown || editor != null || binding != null ||
+            prompt != null || ModalGate.active || commands.menu.open || !full && !queue && !lyricSide && flowKeys != null) return false
+        runCommand(commands.match(e) ?: return false)
+        return true
+    }
 
     fun handleKey(e: KeyEvent): Boolean {
         if (ModalGate.active || prompt != null) return false
@@ -635,6 +656,7 @@ internal class Session(val app: Desktop, val window: Window, val scope: Coroutin
             if (flowKeys != null && !e.isCtrlPressed && !e.isAltPressed &&
                 (e.key == Key.Spacebar || e.key == Key.Enter || e.key == Key.NumPadEnter)) return false
         }
+        if (plainSpace(e)) return false
         val command = commands.match(e) ?: return false
         runCommand(command)
         return true

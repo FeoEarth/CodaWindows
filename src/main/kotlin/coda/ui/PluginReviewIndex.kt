@@ -98,6 +98,7 @@ internal fun ReviewIndex(request: PluginIndexReview) {
                             val version = reviewLabel(offer.version)
                             Caption(if (current == null) version else "${reviewLabel(current)} → $version")
                             Caption(reviewLabel(offer.id))
+                            if (offer.note.isNotBlank()) Caption(reviewLabel(offer.note).take(100))
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Line(status, size = 12,
@@ -116,6 +117,8 @@ internal fun ReviewIndex(request: PluginIndexReview) {
             if (hidden > 0) ReviewText("已选 ${selected.size} 项，其中 $hidden 项不在当前结果里。清空搜索框可查看全部选择。")
             else Caption("已选 ${selected.size} 项  ·  每次最多 ${request.limit} 项")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                DialogButton("取消", onClick = request::dismiss)
+                Spacer(Modifier.weight(1f))
                 DialogButton("仅保存插件源") { request.accept(emptyList()) }
                 DialogButton("读取并审核", primary = true, enabled = selected.isNotEmpty()) {
                     request.accept(selected.toList())

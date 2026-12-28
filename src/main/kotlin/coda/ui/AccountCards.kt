@@ -211,6 +211,11 @@ internal fun Session.AccountOption(entry: AccountCard, state: PlatformState, act
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.background(colors.surface, CircleShape)) { SourceMark(brand, source.name, 16) }
                 Line(reviewLabel(source.name), Modifier.weight(1f), 14, Color.White, FontWeight.Bold)
+                Line(when {
+                    !entry.current -> "切换账号"
+                    active -> "当前 · 已参与聚合"
+                    else -> "当前 · 未参与聚合"
+                }, size = 11, color = Color.White)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 if (account != null) Box(Modifier.background(Color.White, CircleShape).padding(2.dp)

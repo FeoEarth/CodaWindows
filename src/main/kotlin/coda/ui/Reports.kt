@@ -10,6 +10,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.unit.dp
 import coda.reports.*
 import kotlinx.coroutines.*
@@ -20,6 +23,7 @@ import java.util.Locale
 
 private fun Long.durationLabel() = if (this in 1..29999) "${this / 1000} 秒" else reportDuration(Locale.CHINA)
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun Bars(values: List<Long>, labels: List<String>) {
     val peak = values.maxOrNull()?.coerceAtLeast(1) ?: return
@@ -27,7 +31,10 @@ private fun Bars(values: List<Long>, labels: List<String>) {
     Caption("${labels[selected]}    ${values[selected].durationLabel()}")
     Row(Modifier.fillMaxWidth().height(106.dp), Arrangement.spacedBy(3.dp), Alignment.Bottom) {
         values.forEachIndexed { i, n ->
-            Box(Modifier.weight(1f).fillMaxHeight().action { selected = i }, contentAlignment = Alignment.BottomCenter) {
+            Box(Modifier.weight(1f).fillMaxHeight()
+                .onPointerEvent(PointerEventType.Enter) { selected = i }
+                .onFocusChanged { if (it.isFocused) selected = i }.action { selected = i },
+                contentAlignment = Alignment.BottomCenter) {
                 Box(Modifier.fillMaxWidth().height((4f + n * 100f / peak).dp).clip(small)
                     .background(if (i == selected) colors.primary else colors.primary.copy(alpha = 0.37f)))
             }
@@ -40,6 +47,12 @@ private fun Bars(values: List<Long>, labels: List<String>) {
     }
 }
 
+internal fun reportDeviceLabels(devices: Map<String, String>): Map<String, String> {
+    val options = recentSources(emptyList(), devices)
+    val labels = recentLabels(options)
+    return options.filterIsInstance<RecentSource.Device>().associate { it.id to labels.getValue(it) }
+}
+
 @Composable
 internal fun Session.ReportsPanel() {
     val snapshot by library.snapshots.collectAsState()
@@ -50,7 +63,7 @@ internal fun Session.ReportsPanel() {
         (snapshot.events + snapshot.remote).filter { it.startedAt > snapshot.clearedAt }
             .distinctBy { it.id.lowercase() }.sortedByDescending { it.startedAt }
     }
-    val devices = remember(all) { all.filter { it.device.isNotEmpty() }.associate { it.device to it.deviceName } }
+    val devices = remember(all) { reportDeviceLabels(recentDevices(all, snapshot.clearedAt)) }
     val selected = device
     val scopeEvents = remember(all, selected) { all.filter { selected == null || it.device == selected } }
     // A quiet library does not emit a new snapshot when the local week changes.
@@ -75,6 +88,7 @@ internal fun Session.ReportsPanel() {
         }
     }
     val current = report
+    var expanded by remember(range, selected) { mutableStateOf(false) }
     val songs = remember(current) { current?.songs?.map { it.item }.orEmpty() }
     PreferenceFeed {
         item {
@@ -107,12 +121,12 @@ internal fun Session.ReportsPanel() {
                     Title(range.label, size = 17)
                     if (period != ReportPeriod.All) Glyph(R.ChevronRight, "更近", enabled = offset > 0) { offset-- }
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                        Caption(when (selected) { null -> "所有设备"; "" -> "本机"; else -> devices[selected] ?: "设备已移除" })
+                        Caption(when (selected) { null -> "全部设备"; "" -> "本机"; else -> devices[selected] ?: "设备已移除" })
                     }
                     Choices("选择设备", buildList {
-                        add("所有设备" to { device = null; offset = 0 })
+                        add("全部设备" to { device = null; offset = 0 })
                         add("本机" to { device = ""; offset = 0 })
-                        for ((id, name) in devices) add("$name · ${id.take(6)}" to { device = id; offset = 0 })
+                        for ((id, name) in devices) add(name to { device = id; offset = 0 })
                     }, R.Devices)
                 }
             }
@@ -143,9 +157,11 @@ internal fun Session.ReportsPanel() {
                         BucketUnit.Year -> it.label
                     } })
                     Title(current.listenerType, size = 17)
+                    if (current.listenerDetail.isNotBlank()) Caption(current.listenerDetail)
                     Bars(current.hours, List(24) { "${it.toString().padStart(2,'0')}:00" })
                     for ((source, ms) in current.providers) {
-                        Caption("${if (source == "local") "本地音乐" else source}     ${ms.durationLabel()}")
+                        val label = if (source == "local") "本地音乐" else sourceIndex[source]?.name?.takeIf { it.isNotBlank() } ?: source
+                        Caption("$label     ${ms.durationLabel()}")
                     }
                 }
             }
@@ -156,7 +172,7 @@ internal fun Session.ReportsPanel() {
                     Pill("存为歌单") { create(songs) }
                 }
             }
-            itemsIndexed(current.songs) { index, rank ->
+            itemsIndexed(if (expanded) current.songs else current.songs.take(5)) { index, rank ->
                 Row(Modifier.fillMaxWidth().action { playFromRoute(songs, index) }.padding(vertical = 7.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Caption("${index + 1}", Modifier.width(38.dp))
@@ -167,6 +183,9 @@ internal fun Session.ReportsPanel() {
                     }
                     Caption("${rank.plays} 次   ·   ${rank.ms.durationLabel()}")
                 }
+            }
+            if (songs.size > 5) item {
+                Disclosure(if (expanded) "收起歌曲榜" else "查看全部 ${songs.size} 首", expanded) { expanded = !expanded }
             }
             if (current.artists.isNotEmpty()) item { Title("常听歌手") }
             itemsIndexed(current.artists) { index, rank ->

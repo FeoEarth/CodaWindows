@@ -293,6 +293,21 @@ private fun Route.FlowFilterBar() {
     }
 }
 
+// Precision touchpads emit many fractional deltas for one wheel notch.
+internal class CoverWheel {
+    private var remainder = 0f
+    private var last = 0L
+    fun step(delta: Float, now: Long): Int {
+        if (!delta.isFinite() || delta == 0f) return 0
+        if (now - last > 250 || remainder * delta < 0) remainder = 0f
+        last = now
+        remainder += delta.coerceIn(-1f, 1f)
+        val step = remainder.toInt()
+        remainder -= step
+        return step
+    }
+}
+
 @Composable
 internal fun Session.LibraryFlow(data: CollectionState, recent: Recents? = null) {
     val r = route
@@ -314,6 +329,11 @@ internal fun Session.LibraryFlow(data: CollectionState, recent: Recents? = null)
             } else sleeves(libraryRows(tracks, filter, sort, job) { it }, job = job)
         }
         Column {
+            if (r.page == Page.Downloads) Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                Arrangement.spacedBy(8.dp)) {
+                Pill("下载任务", R.Download) { go(Page.Pending) }
+                Pill("管理已下载") { r.flowOverride = false }
+            }
             if (recent != null) Box(Modifier.padding(horizontal = 24.dp)) { RecentsBar(recent, flow = true) }
             r.FlowFilterBar()
             when {
@@ -381,10 +401,15 @@ internal fun Session.LibraryFlow(data: CollectionState, recent: Recents? = null)
         }
         val picker = r.page != Page.Library && sources.isNotEmpty()
         val kinds = if (r.page == Page.Collections) categories else labels.filterKeys { it in rows }
-        if (picker || kinds.size > 1 || pending || more.isNotEmpty()) Row(
+        if (picker || r.page == Page.Library || kinds.size > 1 || pending || more.isNotEmpty()) Row(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp).horizontalScroll(rememberScrollState()),
             Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), Alignment.CenterVertically
         ) {
+            if (r.page == Page.Library) {
+                Pill("导入音乐", R.Add) { importFiles() }
+                Pill("管理音乐库") { r.flowOverride = false }
+            }
+            if (r.page == Page.Cloud) CloudUploads(selectedSources)
             if (picker)
                 SourceChoices(sources, sourceId) { id ->
                     r.filter = id
@@ -650,13 +675,15 @@ private fun Session.CoverFlow(cards: List<Sleeve>, visit: CoverFlowVisit, row: P
             val centered by remember(motion, index) { derivedStateOf { abs(index - motion.position) < .5f } }
             // A resize or a page swap cancels a pointer coroutine without an end event.
             DisposableEffect(geom, cards, row) { onDispose { motion.finish() } }
+            val wheel = remember(row, cards) { CoverWheel() }
             val slide = Modifier.fillMaxSize().focusRequester(stage)
                 .onFocusChanged { stageFocused = it.isFocused }
                 .semantics { contentDescription = cards[caption].title }
                 .focusable().onPointerEvent(PointerEventType.Scroll) {
                 if (r.flowBack) return@onPointerEvent
                 val delta = it.changes.first().scrollDelta
-                move(r.flowIndex + sign(if (abs(delta.x) > abs(delta.y)) delta.x else delta.y).toInt())
+                val step = wheel.step(if (abs(delta.x) > abs(delta.y)) delta.x else delta.y, it.changes.first().uptimeMillis)
+                if (step != 0) move(r.flowIndex + step)
                 it.changes.forEach { c -> c.consume() }
             }.pointerInput(cards, row, geom, r.flowBack) {
                 if (r.flowBack) return@pointerInput
@@ -823,8 +850,8 @@ private fun Session.CoverFlow(cards: List<Sleeve>, visit: CoverFlowVisit, row: P
         }
         Row(Modifier.padding(top = captionTop).widthIn(max = 680.dp).fillMaxWidth().align(Alignment.TopCenter)
             .padding(horizontal = 18.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            Glyph(R.ChevronLeft, "上一张", enabled = index > 0) { move(index - 1) }
-            Column(Modifier.weight(1f).clip(small).contentAction { open() }
+            Glyph(R.ChevronLeft, "上一张", enabled = index > 0) { stage.requestFocus(); move(index - 1) }
+            Column(Modifier.weight(1f).clip(small).contentAction { stage.requestFocus(); open() }
                 .semantics { stateDescription = "第 ${caption + 1} 张，共 ${cards.size} 张" },
                 verticalArrangement = Arrangement.spacedBy(3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val ink = MaterialTheme.typography.bodyMedium.copy(
@@ -836,7 +863,7 @@ private fun Session.CoverFlow(cards: List<Sleeve>, visit: CoverFlowVisit, row: P
                     color = CoverFlowReflection.subtitleColor(dark),
                     maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
-            Glyph(R.ChevronRight, "下一张", enabled = index < cards.lastIndex) { move(index + 1) }
+            Glyph(R.ChevronRight, "下一张", enabled = index < cards.lastIndex) { stage.requestFocus(); move(index + 1) }
         }
         Row(Modifier.align(Alignment.TopEnd).padding(horizontal = 20.dp, vertical = 4.dp), Arrangement.spacedBy(6.dp)) {
             if (card.versions.isNotEmpty()) {

@@ -11,6 +11,26 @@ class CloudLibraryTest {
     private val item = Song("test","1","Song", accountId = "alice", installation = "original",
         kind = "cloud",raw = """{"_drive":"file-1"}""")
 
+    @Test fun cloudPagesCanContainOnlyFilesAndRepeatedFirstPageCannotDuplicateRows() = kotlinx.coroutines.runBlocking<Unit> {
+        val request = Request()
+        val file = coda.core.CloudFile("test","alice","offline","one","original")
+        val first = coda.core.Page(files = listOf(file), more = true, nextOffset = 2)
+        request.loadPage { first }
+        assertTrue(request.page.more)
+        assertFailsWith<IllegalStateException> { request.loadPage { first } }
+        request.loadPage { offset ->
+            assertEquals(2,offset)
+            coda.core.Page(songs = listOf(item),nextOffset = 3)
+        }
+        assertEquals(listOf(file),request.page.files)
+        assertEquals(listOf(item),request.page.songs)
+    }
+
+    @Test fun iCloudRequiresAnAbsoluteRemoteFolder() {
+        for (path in listOf("/", "/Documents", "/目录/子目录")) assertTrue(coda.cloud.validDrivePath(path))
+        for (path in listOf("", "Documents", "\\Documents", "/a/../b", "/a//b")) assertFalse(coda.cloud.validDrivePath(path))
+    }
+
     @Test fun deletionIsAvailableOnlyInTheMatchingDriveAndItsOwnDetailPage() {
         val all = Route(Page.Cloud)
         assertTrue(all.canDeleteCloudSong(source,item))

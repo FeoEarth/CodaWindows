@@ -173,35 +173,23 @@ internal fun Session.recentActions(recent: Recents): List<Pair<String, () -> Uni
 }
 
 @Composable
-internal fun Session.RecentSourceButton(recent: Recents, hit: Int) {
-    val page = route
-    var expanded by remember(page) { mutableStateOf(false) }
-    Glyph(R.Schedule, "切换播放记录来源", hit = hit, size = 22) { expanded = true }
-    CodaMenu(expanded, { expanded = false }, Modifier.widthIn(max = 320.dp).heightIn(max = 380.dp)) {
-        for ((source, name) in recent.options) Menu(name, checked = source == recent.source) {
-            expanded = false
-            page.selectRecents(source)
-        }
-    }
-}
-
-@Composable
 internal fun Session.RecentsBar(recent: Recents, flow: Boolean) {
     val page = route
     val failed = !recent.tracks.isNullOrEmpty() && recent.request?.error != null
     val actions = if (flow) recentActions(recent) else emptyList()
-    if (!failed && (!flow || recent.options.size == 1 && actions.isEmpty())) return
+    if (!failed && recent.showOlder == null && recent.options.size == 1 && actions.isEmpty()) return
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp),
         Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        if (flow && recent.options.size > 1) {
+        if (recent.options.size > 1) {
             Choices(recent.label, recent.options.map { (option, name) ->
                 name to { page.selectRecents(option) }
             }, R.Schedule)
         }
         if (failed) {
             Caption("刷新失败，仍显示上次记录", Modifier.weight(1f))
-            Pill("重试") { recent.request?.reload(keepContent = true) }
+            Pill("重试") { recent.request.reload(keepContent = true) }
         } else Spacer(Modifier.weight(1f))
+        recent.showOlder?.let { Pill("显示全部本机记录", onClick = it) }
         if (actions.isNotEmpty()) Box {
             var expanded by remember(recent.source) { mutableStateOf(false) }
             Glyph(R.MoreHoriz, "更多播放记录操作") { expanded = true }

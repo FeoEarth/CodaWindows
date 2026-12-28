@@ -272,10 +272,10 @@ internal class DesktopLibrary(
         list.copy(songs = list.songs.filterNot { it.key in keys })
     }
 
-    override suspend fun hidden(song: Song, value: Boolean) = scans.withLock {
+    override suspend fun setHidden(keys: Set<String>, value: Boolean) = scans.withLock {
         change { data ->
-            require(song.key in data.entriesByKey)
-            data.copy(entries = data.entries.map { if (it.song.key == song.key) it.copy(hidden = value) else it })
+            require(keys.isNotEmpty() && data.entriesByKey.keys.containsAll(keys)) { "本地歌曲已变化，请刷新后重试" }
+            data.copy(entries = data.entries.map { if (it.song.key in keys) it.copy(hidden = value) else it })
         }
     }
 
@@ -325,7 +325,11 @@ internal class DesktopLibrary(
 
     override suspend fun scanReport(paths: List<String>): ScanReport = scanOnce(paths, showWarning = false)
 
-    private suspend fun scanOnce(paths: List<String>, showWarning: Boolean): ScanReport =
+    // Retrying an inaccessible subdirectory must not turn it into a separate watched root.
+    override suspend fun retryScan(paths: List<String>): ScanReport =
+        scanOnce(paths, showWarning = false, addFolders = false)
+
+    private suspend fun scanOnce(paths: List<String>, showWarning: Boolean, addFolders: Boolean = true): ScanReport =
         observed("library.scan", { if (it.failures.isNotEmpty() || it.missing > 0) "partial" else "completed" }) {
             withContext(Dispatchers.IO) {
                 scans.withLock {
@@ -340,10 +344,11 @@ internal class DesktopLibrary(
                         }
                         val summary = scan.report
                         val warning = if (showWarning && (summary.failures.isNotEmpty() || summary.missing > 0))
-                            "无法读取 ${summary.failures.size} 项，库中缺失 ${summary.missing} 首" else null
+                            "无法读取 ${summary.failures.size} 项，库中有 ${summary.missing} 首文件缺失或暂时无法读取" else null
                         change { data ->
                             val updated = data.rebind(scan.entries).resolvePending()
-                            updated.copy(view = updated.view.copy(folders = scan.folders, scanning = false, scanWarning = warning))
+                            val folders = if (addFolders) scan.folders else updated.view.folders
+                            updated.copy(view = updated.view.copy(folders = folders, scanning = false, scanWarning = warning))
                         }
                         summary
                     } finally {

@@ -76,15 +76,96 @@ class ImportDefaultsTest {
         val site = "http://example.org"
         fun lx(fresh: Boolean) = LxReview("demo",emptySet(),null,false,false,httpOrigins = setOf(site),firstImport = fresh)
         val fresh = assertNotNull(LxDraft(lx(true)).read())
-        assertTrue(fresh.askHttp)
+        assertEquals(HttpMode.Ask, fresh.httpMode)
         assertFalse(fresh.automatic || fresh.allowListedHttp == true)
         assertTrue(LxAccess.reviewed(fresh,LxAccess.offline,false,setOf(site)).approved.isEmpty())
         val all = ImportDefault.entries.toSet()
         val changed = assertNotNull(LxDraft(lx(false),all).read())
-        assertFalse(changed.askHttp || changed.automatic || changed.offlineStartup)
+        assertEquals(HttpMode.Blocked, changed.httpMode)
+        assertFalse(changed.automatic || changed.offlineStartup)
         val chosen = assertNotNull(LxDraft(lx(true),all).read())
-        assertTrue(chosen.automatic && chosen.offlineStartup && chosen.askHttp)
+        assertTrue(chosen.automatic && chosen.offlineStartup)
+        assertEquals(HttpMode.Ask, chosen.httpMode)
         assertNull(chosen.allowListedHttp)
+    }
+
+    @Test fun publicHttpRequiresOptInEvenWhenNothingIsDeclaredAndOnlyPrefillsFreshImports() {
+        val defaults = setOf(ImportDefault.LxPublicHttp, ImportDefault.PluginPublicHttp)
+        val empty = LxReview("demo",emptySet(),null,false,false,firstImport = true)
+        val lx = LxDraft(empty, defaults)
+        assertTrue(lx.request.httpOrigins.isEmpty())
+        assertEquals(HttpMode.Public, lx.read()?.httpMode)
+        lx.mode = LxAccessMode.Offline
+        assertEquals(HttpMode.Blocked, lx.read()?.httpMode)
+        val m = PluginManifest.parse(JSONObject("""
+            {"coda":1,"id":"demo","version":"1.0.0","main":"main.js","name":"测试","permissions":["net"],
+             "sources":[{"id":"demo","name":"音乐","requires":["playback.audio@1"]}]}
+        """))
+        val info = packageReviewInfo(m,null,null,emptyList(),true)
+        val draft = ReviewDraft(info, defaults)
+        assertTrue(draft.httpTargets.isEmpty())
+        assertEquals(HttpMode.Ask, ReviewDraft(info).httpMode)
+        val granted = draft.read().grants
+        assertEquals(HttpMode.Public, granted.httpMode)
+        assertTrue(granted.addresses.isEmpty())
+        val record = PluginRecord(m,"digest",null,"local",null,true,true,mapOf("demo" to SourceMode.Enabled),granted)
+        val next = ReviewDraft(packageReviewInfo(m,null,record,listOf(record),true),defaults)
+        assertEquals(HttpMode.Ask, next.read().grants.httpMode)
+        draft.setPermission("net", false)
+        assertEquals(HttpMode.Blocked, draft.read().grants.httpMode)
+        val previous = record.encodeRecord().apply { remove("httpMode") }
+        assertEquals(HttpMode.Blocked, decodePluginRecord(previous).grants.httpMode)
+        val legacy = record.copy(grants = granted.copy(httpMode = HttpMode.Ask)
+            .decideHttp("http://old.example.org", media = true, AddressChoice.Allow))
+        val recovered = decodePluginRecord(legacy.encodeRecord().apply { remove("httpMode") })
+        assertEquals(legacy.grants, recovered.grants)
+    }
+
+    @Test fun clearingHttpHistoryDoesNotRequireChangingTheHttpsMode() {
+        val origin = "http://edge.example.org"
+        val previous = LxAccess(LxAccessMode.Public, denied = setOf(origin), httpMode = HttpMode.Public)
+        val page = LxReview("demo", emptySet(), null, false, false, editing = true,
+            mode = previous.mode, denied = previous.denied, httpMode = previous.httpMode)
+        val lx = LxDraft(page)
+        assertEquals(previous, LxAccess.reviewed(requireNotNull(lx.read()), previous, true))
+        lx.resetDenied = true
+        assertEquals(previous.copy(denied = emptySet()), LxAccess.reviewed(requireNotNull(lx.read()), previous, true))
+
+        val manifest = manifest()
+        val grants = PluginGrants(setOf("net"), addresses = mapOf(origin to AddressGrant.deny(origin)), httpMode = HttpMode.Public)
+        val record = PluginRecord(manifest,"digest",null,"local",null,true,true,mapOf("radio" to SourceMode.Enabled),grants)
+        val plugin = ReviewDraft(packageReviewInfo(manifest,null,record,listOf(record),false))
+        assertEquals(setOf(origin), plugin.deniedHttp)
+        assertEquals(grants.addresses, plugin.read().grants.addresses)
+        plugin.resetHttpDenials = true
+        assertEquals(HttpMode.Public, plugin.read().grants.httpMode)
+        assertTrue(plugin.read().grants.addresses.isEmpty())
+    }
+
+    @Test fun undoingOneDenialDoesNotRevokeOthersOrGrantHttp() {
+        val first = "http://one.example.org"
+        val second = "http://one.example.org:8080"
+        val blocked = setOf(first, second)
+        val old = LxAccess(LxAccessMode.Strict, denied = blocked, httpMode = HttpMode.Ask)
+        val page = LxReview("demo",emptySet(),null,false,false,editing = true,denied = blocked,httpMode = HttpMode.Ask)
+        val draft = LxDraft(page)
+        draft.forget = setOf(first)
+        val next = LxAccess.reviewed(assertNotNull(draft.read()), old, true)
+        assertEquals(old.copy(denied = setOf(second)), next)
+        val public = next.remember("https://music.example.org", AddressChoice.PublicHttps)
+        assertEquals(LxAccessMode.Public,public.mode)
+        assertEquals(HttpMode.Ask,public.httpMode)
+        assertEquals(setOf(second),public.denied)
+        assertFailsWith<IllegalArgumentException> { next.remember(first,AddressChoice.PublicHttps) }
+        val grants = PluginGrants(setOf("net"),addresses = blocked.associateWith { AddressGrant.deny(it) },httpMode = HttpMode.Ask)
+        assertFailsWith<IllegalArgumentException> { grants.decideHttp(first,false,AddressChoice.PublicHttps) }
+        val manifest = manifest()
+        val record = PluginRecord(manifest,"digest",null,"local",null,true,true,mapOf("radio" to SourceMode.Enabled),grants)
+        val review = ReviewDraft(packageReviewInfo(manifest,null,record,listOf(record),false))
+        review.forgetHttp = setOf(first)
+        val result = review.read().grants
+        assertEquals(grants.addresses - first,result.addresses)
+        assertEquals(HttpMode.Ask,result.httpMode)
     }
 
     @Test fun defaultSelectionsAreLocalAndIndependent() {

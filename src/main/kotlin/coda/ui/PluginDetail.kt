@@ -86,7 +86,7 @@ internal fun Session.PluginDetail(plugin: Extension?) {
                     PreferenceNote("游客和账号需分别授权。登录或切换账号后，请在这里确认当前账号的授权。")
                     plugin.services.forEach { (key, endpoint) ->
                         ServiceConfiguration(id, key, endpoint, details?.serviceRecommendations?.get(key),
-                            details?.servicePresets?.get(key))
+                            details?.servicePresets?.get(key), details?.serviceIssues?.get(key))
                         details?.serviceDescriptions?.get(key)?.let { PreferenceNote(it) }
                     }
                 }
@@ -190,7 +190,7 @@ internal fun Session.PluginDetail(plugin: Extension?) {
 }
 
 @Composable
-private fun Session.ServiceConfiguration(id: String, key: String, endpoint: String, recommended: String?, preset: String?) {
+private fun Session.ServiceConfiguration(id: String, key: String, endpoint: String, recommended: String?, preset: String?, issue: AccessIssue?) {
     fun review(url: String) {
         fun save() = work("服务配置已更新") { online.service(id, key, url, "") }
         if (endpoint.isNotEmpty() && endpoint != url) {
@@ -199,7 +199,7 @@ private fun Session.ServiceConfiguration(id: String, key: String, endpoint: Stri
     }
     Bar {
         Line(key, Modifier.weight(1f))
-        Caption(if (endpoint.isEmpty()) "未配置" else "已配置")
+        Caption(if (endpoint.isEmpty()) "未配置" else issue?.label ?: "当前身份已授权")
         if (recommended != null) Pill("智能优选", R.VerifiedUser, endpoint.isEmpty()) { review(recommended) }
         Pill("配置服务", R.Tune) {
             ask("配置签名服务 · $key", "输入可信服务提供的完整公网 HTTPS 地址，包含签名接口路径。请勿附带令牌或查询参数。",

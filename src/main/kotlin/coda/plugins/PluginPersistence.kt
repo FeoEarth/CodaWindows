@@ -20,7 +20,7 @@ internal fun PluginRecord.encodeRecord(): JSONObject = JSONObject()
     .put("enabled", enabled).put("modes", JSONObject(modes.mapValues { it.value.name }))
     .put("installation", installation).put("state", dataId).put("revision", revision)
     .put("permissions", JSONArray(grants.permissions)).put("hosts", JSONArray(grants.hosts))
-    .put("loginPage", grants.loginPage).put("dynamicMedia", grants.dynamicMedia)
+    .put("loginPage", grants.loginPage).put("dynamicMedia", grants.dynamicMedia).put("httpMode", grants.httpMode.name)
     .put("networkAddresses", grants.addresses.encodeAddresses()).put("denied", JSONArray(grants.deniedFeatures))
     .put("services", JSONArray(services.values.map { it.encode() }))
     .put("selected", JSONObject(selected)).put("registration", registration)
@@ -46,7 +46,13 @@ internal fun decodePluginRecord(
     val addresses = if (has("networkAddresses")) getJSONArray("networkAddresses").readAddresses()
         else migratePluginAddresses(hosts, optionalSet("http"), optionalSet("mediaHttp"))
     val grants = PluginGrants(permissions, hosts, addresses, strings("denied"), optBoolean("loginPage", false),
-        dynamicMedia = opt("dynamicMedia") == true)
+        dynamicMedia = opt("dynamicMedia") == true,
+        httpMode = when (opt("httpMode")) {
+            HttpMode.Public.name -> HttpMode.Public
+            HttpMode.Ask.name -> HttpMode.Ask
+            null -> addresses.legacyHttpMode()
+            else -> HttpMode.Blocked
+        })
     grants.validate(manifest)
     val profiles = getJSONArray("profiles").objects().map {
         PluginLogin(it.getString("source"), it.getString("id"), it.getString("name"),

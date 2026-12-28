@@ -90,7 +90,7 @@ internal fun Session.SearchVersions(
                         val duration = if (song.durationMs > 0) " · ${time(song.durationMs)}" else ""
                         Caption(if (enabled) album + duration else "来源已变化，请重新搜索")
                     }
-                    Glyph(if (selectedVersion) R.CheckCircle else R.RadioButtonUnchecked,
+                    Glyph(if (selectedVersion) R.CheckBox else R.CheckBoxOutlineBlank,
                         (if (selectedVersion) "取消选择" else "选择") + " · $name",
                         active = selectedVersion, enabled = enabled, size = 17, hit = 28) { select() }
                     Glyph(R.SkipNext, "下一首播放 · $name", enabled = enabled, size = 17, hit = 28) {

@@ -31,4 +31,4 @@ PY
 x86_64-w64-mingw32-g++ -std=c++20 -O2 -s -shared -static -static-libgcc -static-libstdc++ \
     -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -I. -Ibuild/native/include \
     "$src/desktop.cpp" "$src/web.cpp" "$src/picker.cpp" "$src/titlebar.cpp" -o "$bin/coda_system.dll" \
-    -lruntimeobject -lole32 -luuid -lshlwapi -lshell32 -luser32 -lcomctl32 -ldwmapi -ldxgi -lgdi32 -lopengl32
+    -lruntimeobject -lole32 -luuid -lshlwapi -lshcore -lshell32 -ladvapi32 -luser32 -lcomctl32 -ldwmapi -ldxgi -lgdi32 -lopengl32

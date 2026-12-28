@@ -18,16 +18,19 @@ internal fun filteredDownloads(downloads: List<Download>, filter: String, sort: 
 internal fun <T> libraryRows(
     rows: List<T>, text: String, sort: Int, job: Job? = null, song: (T) -> Song,
 ): List<T> {
-    val term = text.trim()
-    val matches = if (term.isEmpty()) rows else rows.filter {
+    val terms = text.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    val matches = if (terms.isEmpty()) rows else rows.filter {
         job?.ensureActive()
         val track = song(it)
-        track.title.contains(term, true) || track.artist.contains(term, true) ||
-            track.album.contains(term, true) || track.albumArtist?.contains(term, true) == true
+        terms.all { term ->
+            track.title.contains(term, true) || track.artist.contains(term, true) ||
+                track.album.contains(term, true) || track.albumArtist?.contains(term, true) == true
+        }
     }
     if (matches.size < 2) return matches
     return when (sort) {
         1, 2, 3 -> {
+            val collator = java.text.Collator.getInstance(java.util.Locale.CHINA)
             val keyed = matches.mapTo(ArrayList(matches.size)) {
                 job?.ensureActive()
                 val track = song(it)
@@ -36,11 +39,12 @@ internal fun <T> libraryRows(
                     2 -> track.artist
                     else -> track.album
                 }
-                key.lowercase() to it
+                key.takeUnless(String::isBlank)?.let { collator.getCollationKey(it.lowercase()) } to it
             }
+            val compare = java.util.Comparator.nullsLast<java.text.CollationKey>(naturalOrder())
             keyed.sortWith { a, b ->
                 job?.ensureActive()
-                a.first.compareTo(b.first)
+                compare.compare(a.first, b.first)
             }
             keyed.map {
                 job?.ensureActive()

@@ -147,13 +147,16 @@ internal fun Session.TopChrome(loading: Boolean, chrome: WindowChrome) {
         // AppRootNavigationTitle uses a centered principal item in compact windows.
         Box(Modifier.fillMaxWidth().height(chrome.top), Alignment.Center) {
             Line(title,
-                Modifier.padding(horizontal = 84.dp).semantics { heading() },
+                Modifier.padding(horizontal = 112.dp).semantics { heading() },
                 size = 15, weight = FontWeight.SemiBold)
-            val settings = route.page == Page.Library
+            Row(Modifier.align(Alignment.CenterStart).padding(start = chrome.side)) {
+                AccountSwitcher(iconOnly = true)
+            }
             Row(Modifier.align(Alignment.CenterEnd).padding(end = chrome.side), Arrangement.spacedBy(6.dp),
                 Alignment.CenterVertically) {
                 if (loading) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
-                if (settings) Glyph(R.Settings, "设置  " + commands.label(Command.Settings), size = 18, hit = 36) {
+                Glyph(Icons.Outlined.Menu, "主菜单  F10", size = 18, hit = 36) { openMainMenu() }
+                Glyph(R.Settings, "设置  " + commands.label(Command.Settings), size = 18, hit = 36) {
                     runCommand(Command.Settings)
                 }
             }

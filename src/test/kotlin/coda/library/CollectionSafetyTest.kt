@@ -252,6 +252,21 @@ class CollectionSafetyTest {
         assertEquals("7", matchMoves(changes, old) { true }.getValue(target).song.id)
     }
 
+    @Test fun retryingAnUnavailableDirectoryKeepsTheOriginalWatchList() = runBlocking<Unit> {
+        val subfolder = music.resolve("album")
+        library("target").use { store ->
+            store.scanReport(listOf(music.toString()))
+            val initial = store.state.value.folders
+            assertEquals(listOf(music.toString()), initial)
+            val failed = store.retryScan(listOf(subfolder.toString()))
+            assertEquals(1, failed.failures.size)
+            Files.createDirectory(subfolder)
+            val retry = store.retryScan(failed.failures.map { it.path })
+            assertTrue(retry.failures.isEmpty())
+            assertEquals(initial, store.state.value.folders)
+        }
+    }
+
     @Test fun scanCountsOnlyThisImportAndRetryUsesOriginalFailedPaths() = runBlocking<Unit> {
         if (!Files.isExecutable(bin.resolve("ffprobe"))) return@runBlocking
         val first = wav(music.resolve("a.wav"))

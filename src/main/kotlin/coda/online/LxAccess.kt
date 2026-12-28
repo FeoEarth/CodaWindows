@@ -11,20 +11,20 @@ import okhttp3.HttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Explicit host entries are legacy user grants. A first-use decision covers just one origin. */
+/** Explicit host entries are legacy user grants. HTTP trust is separate from HTTPS host grants. */
 internal data class LxAccess(
     val mode: LxAccessMode,
     val hosts: Set<String> = emptySet(),
     val approved: Set<String> = emptySet(),
     val denied: Set<String> = emptySet(),
     val offlineStartup: Boolean = false,
-    val askHttp: Boolean = false,
+    val httpMode: HttpMode = HttpMode.Blocked,
 ) {
     init {
         require(hosts.size <= 256 && hosts.all { SourceAddresses.domain(it.removePrefix("*.")) })
-        require(!askHttp || online)
+        require(httpMode == HttpMode.Blocked || online)
         require(mode == LxAccessMode.Strict || hosts.isEmpty() && approved.all { it.startsWith("http://") })
-        require(askHttp || approved.none { it.startsWith("http://") })
+        require(httpMode != HttpMode.Blocked || approved.none { it.startsWith("http://") })
         require(approved.size + denied.size <= 256 && approved.none { it in denied })
         require((approved + denied).all { origin ->
             val url = parseNetworkAddress(origin)
@@ -42,8 +42,8 @@ internal data class LxAccess(
             !online || !SourceAddresses.domain(target.host) || origin in denied -> false
             // Neither a wildcard nor an existing HTTPS decision grants cleartext access.
             !target.isHttps -> when {
-                !askHttp -> false
-                origin in approved -> true
+                httpMode == HttpMode.Blocked -> false
+                httpMode == HttpMode.Public || origin in approved -> true
                 else -> null
             }
             mode == LxAccessMode.Public || hosts.coversHost(target.host) || origin in approved -> true
@@ -51,8 +51,18 @@ internal data class LxAccess(
         }
     }
 
-    fun remember(origin: String, allow: Boolean) =
-        if (allow) copy(approved = approved + origin) else copy(denied = denied + origin)
+    fun remember(origin: String, choice: AddressChoice) = when (choice) {
+        AddressChoice.Allow -> copy(approved = approved + origin)
+        AddressChoice.Deny -> copy(denied = denied + origin)
+        AddressChoice.PublicHttps -> {
+            require(mode == LxAccessMode.Strict && origin.startsWith("https://"))
+            copy(mode = LxAccessMode.Public, hosts = emptySet(), approved = approved.filterTo(mutableSetOf()) { it.startsWith("http://") })
+        }
+        AddressChoice.PublicHttp -> {
+            require(httpMode == HttpMode.Ask && origin.startsWith("http://"))
+            copy(httpMode = HttpMode.Public)
+        }
+    }
 
     fun write(row: JSONObject): JSONObject = row.put("access", mode.name)
         .put("offlineStartup",offlineStartup)
@@ -61,7 +71,8 @@ internal data class LxAccess(
         .put("grantedHosts", JSONArray(hosts.toList()))
         .put("allowedOrigins", JSONArray(approved.filter { it.startsWith("https://") }))
         .put("deniedOrigins", JSONArray(denied.filter { it.startsWith("https://") }))
-        .put("askHttp", askHttp)
+        .put("askHttp", httpMode != HttpMode.Blocked)
+        .put("httpMode", httpMode.name)
         .put("allowedHttp", JSONArray(approved.filter { it.startsWith("http://") }))
         .put("deniedHttp", JSONArray(denied.filter { it.startsWith("http://") }))
 
@@ -84,24 +95,33 @@ internal data class LxAccess(
             return LxAccess(LxAccessMode.valueOf(row.getString("access")), entries("grantedHosts"),
                 origins("allowedOrigins", "https") + http("allowedHttp"),
                 origins("deniedOrigins", "https") + http("deniedHttp"),
-                row.optBoolean("offlineStartup"), row.optBoolean("askHttp"))
+                row.optBoolean("offlineStartup"), when (row.opt("httpMode")) {
+                    HttpMode.Public.name -> HttpMode.Public
+                    HttpMode.Ask.name -> HttpMode.Ask
+                    null -> if (row.optBoolean("askHttp")) HttpMode.Ask else HttpMode.Blocked
+                    else -> HttpMode.Blocked
+                })
         }
         fun reviewed(choice: LxChoice, previous: LxAccess, same: Boolean, listedHttp: Set<String> = emptySet()): LxAccess {
             val strict = choice.mode == LxAccessMode.Strict
-            val askHttp = choice.askHttp && choice.mode != LxAccessMode.Offline
+            val http = if (choice.mode == LxAccessMode.Offline) HttpMode.Blocked else choice.httpMode
             val retained = if (!same || choice.resetApproved) emptySet() else previous.approved.filterTo(mutableSetOf()) {
-                if (it.startsWith("http://")) askHttp else strict
+                if (it.startsWith("http://")) http != HttpMode.Blocked else strict
             }
             val approved = when {
-                !askHttp || choice.allowListedHttp == null -> retained
+                http != HttpMode.Ask || choice.allowListedHttp == null -> retained
                 choice.allowListedHttp -> retained + (listedHttp - previous.denied)
                 else -> retained - listedHttp
             }
+            val denied = when {
+                choice.mode == LxAccessMode.Offline -> previous.denied
+                choice.resetDenied -> emptySet()
+                else -> previous.denied - choice.forget
+            }
             return LxAccess(choice.mode,
                 if (strict) choice.hosts.toSet() else emptySet(),
-                approved,
-                if (strict && choice.resetDenied) emptySet() else previous.denied,
-                choice.offlineStartup, askHttp)
+                approved - choice.forget, denied,
+                choice.offlineStartup, http)
         }
     }
 }

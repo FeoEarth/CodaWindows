@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
@@ -124,7 +126,7 @@ internal fun Session.PlayerComments(song: Song?) {
                             Caption("回复 @" + parent.author, Modifier.weight(1f))
                             Glyph(R.Cancel,"取消回复",enabled = busy == 0,size = 16,hit = 28) { reply = null }
                         }
-                        CommentComposer(focus, compact, parent != null) { text, done ->
+                        CommentComposer(focus, compact, parent != null, source.name) { text, done ->
                             work("评论已发送") {
                                 check(valid()) { "来源或账户已变化" }
                                 online.comment(track,"postComment",parent?.id,text)
@@ -325,56 +327,69 @@ private fun CommentColumn(content: @Composable ColumnScope.(Boolean) -> Unit) {
 }
 
 internal class CommentDraft {
-    var text by mutableStateOf("")
+    var value by mutableStateOf(TextFieldValue())
         private set
+    val text get() = value.text
     var blocked by mutableStateOf(false)
         private set
-    val canPost get() = !blocked && text.isNotBlank()
+    val canPost get() = !blocked && value.composition == null && text.isNotBlank()
 
     // Preserve the safe part of the draft. After a rejected paste even the
     // previous text must not be posted by a pending click.
-    fun edit(input: String) {
-        blocked = looksLikeLoginData(input)
-        if (!blocked) text = input
+    fun edit(input: String) = edit(TextFieldValue(input))
+
+    fun edit(input: TextFieldValue) {
+        if (input.text != text) blocked = looksLikeLoginData(input.text)
+        if (!blocked || input.text == text) value = input
     }
 }
 
 @Composable
-private fun Session.CommentComposer(focus: FocusRequester, compact: Boolean, replying: Boolean,
+private fun Session.CommentComposer(focus: FocusRequester, compact: Boolean, replying: Boolean, platform: String,
                                     send: (String, () -> Unit) -> Unit) {
     val editor = remember { CommentDraft() }
     val manager = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
     val lifetime = rememberCoroutineScope()
     DisposableEffect(focus) { onDispose { editing(focus,false) } }
+    fun submit() {
+        val draft = editor.text
+        if (busy == 0 && editor.canPost) send(draft.trim()) {
+            if (lifetime.isActive && draft == editor.text) {
+                editor.edit("")
+                if (focused) manager.clearFocus()
+            }
+        }
+    }
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.Bottom) {
-        BasicTextField(editor.text, {
-            editor.edit(it)
-            if (editor.blocked) notify("已拦截登录数据。继续编辑后才能发送评论。")
+        BasicTextField(editor.value, { input ->
+            val changed = input.text != editor.text
+            editor.edit(input)
+            if (changed && editor.blocked) notify("已拦截登录数据。继续编辑后才能发送评论。")
         },Modifier.weight(1f).focusRequester(focus)
+            .onPreviewKeyEvent {
+                if (it.isCtrlPressed && !it.isAltPressed && !it.isShiftPressed && !it.isMetaPressed &&
+                    (it.key == Key.Enter || it.key == Key.NumPadEnter) && editor.value.composition == null) {
+                    if (it.type == KeyEventType.KeyDown) submit()
+                    true
+                } else false
+            }
             .onFocusChanged { focused = it.isFocused; editing(focus,focused) }
-            .semantics { contentDescription = "评论内容" }
+            .semantics { contentDescription = "$platform · 评论内容，Ctrl + Enter 发送" }
             .clip(round).background(Color.White.copy(.10f))
             .border(1.dp,Color.White.copy(if (focused) .5f else .03f),round)
             .padding(10.dp,8.dp),
             enabled = busy == 0, maxLines = if (compact) 2 else 4, textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
             cursorBrush = SolidColor(Color.White), decorationBox = { field ->
                 Box {
-                    if (editor.text.isEmpty()) Line("写下你的感受…",color = Color.White.copy(.64f))
+                    if (editor.text.isEmpty()) Line("在 $platform 发表评论…",color = Color.White.copy(.64f))
                     field()
                 }
             })
         Box(Modifier.clip(CircleShape).background(Color.White.copy(.14f))) {
-            Glyph(R.ArrowUpward, if (replying) "发送回复" else "发送评论",
-                enabled = busy == 0 && editor.canPost,size = 17, hit = 34) {
-                val draft = editor.text
-                if (busy == 0 && editor.canPost) send(draft.trim()) {
-                    if (lifetime.isActive && draft == editor.text) {
-                        editor.edit("")
-                        if (focused) manager.clearFocus()
-                    }
-                }
-            }
+            val action = if (replying) "发送回复" else "发送评论"
+            Glyph(R.ArrowUpward, "$action · $platform · Ctrl + Enter",
+                enabled = busy == 0 && editor.canPost, size = 17, hit = 34) { submit() }
         }
     }
 }

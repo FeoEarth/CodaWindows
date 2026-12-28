@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package coda.plugins
 
+import coda.network.originKey
+import okhttp3.HttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
 
 internal data class PluginPriority(val current: String? = null, val upcoming: String? = null) {
     fun rank(source: String) = when (source) {
@@ -46,6 +49,8 @@ internal class PluginHost(
     private val sessions = LinkedHashMap<Key, Session>(16, 0.75f, true)
     @Volatile private var records = persistence.load(packages::verify)
     @Volatile private var closed = false
+    private val asking = ReentrantLock(true)
+    @Volatile private var pendingHttp: Pair<PluginRecord, AddressReview>? = null
     val changes = kotlinx.coroutines.flow.MutableStateFlow(0L)
 
     init {
@@ -68,8 +73,54 @@ internal class PluginHost(
         val record = owner(source)
         requireRunning(record)
         if (media && "playback" in record.grants.deniedFeatures) denyPlugin("未授予播放权限")
-        val target = PluginNetworkPolicy.url(url, record::allowsHost, record.grants.hosts, record.grants, media)
+        val playback = media && record.manifest.sources.any { it.id == source && "playback.audio@1" in it.requires }
+        val target = PluginNetworkPolicy.url(url, record::allowsHost, record.grants.hosts, record.grants, media,
+            dynamicHttp = playback, reviewHttp = { reviewHttp(record, source, it, media = true) })
         if (record.manifest.services.any { it.reserves(target) }) denyPlugin("服务地址不能用于媒体请求")
+    }
+
+    private fun reviewHttp(expected: PluginRecord, source: String, target: HttpUrl, media: Boolean): PluginGrants {
+        fun current(): PluginRecord {
+            val active = owner(source)
+            if (active.installation != expected.installation || active.revision != expected.revision ||
+                active.digest != expected.digest || active.id != expected.id || Thread.currentThread().isInterrupted ||
+                !CodaHostJob.stillAwaited()) throw PluginFailure("cancelled", "插件或请求已变更")
+            requireRunning(active)
+            return active
+        }
+        if (expected.manifest.services.any { it.reserves(target) } || !pluginInteractions.mounted)
+            denyPlugin("插件无权访问此地址")
+        // Never wait for UI during validation of an uncommitted installation.
+        current()
+        asking.lockInterruptibly()
+        try {
+            val before = current()
+            val grants = before.grants
+            if (PluginNetworkPolicy.httpDecision(target, grants, media) != null) return grants
+            val origin = target.originKey()
+            val request = AddressReview(before.manifest.name, origin,
+                if (media) AddressUse.PluginAudio else AddressUse.PluginRequest)
+            pendingHttp = before to request
+            if (current() !== before) throw PluginFailure("cancelled", "插件已变更")
+            val choice = request.await()
+            synchronized(this) {
+                if (current() !== before) throw PluginFailure("cancelled", "插件已变更")
+                val next = grants.decideHttp(origin, media, choice)
+                next.validate(before.manifest)
+                val updated = before.copy(grants = next, previous = before.previous?.forRollback(before.manifest, next))
+                val snapshot = records.map { if (it === before) updated else it }
+                // Only a previously undecided address changed. Keep the active invocation and
+                // playback binding alive. Manual edits still retire sessions through commit().
+                persistence.commit(snapshot)
+                records = snapshot
+                sessions.values.forEach { it.access.applyHttp(before, updated) }
+                changes.value++
+                return next
+            }
+        } finally {
+            pendingHttp = null
+            asking.unlock()
+        }
     }
 
     private fun requireRunning(record: PluginRecord) {
@@ -93,6 +144,7 @@ internal class PluginHost(
         check(!closed)
         persistence.commit(next)
         records = next
+        pendingHttp?.let { (record, request) -> if (next.none { it === record }) request.dismiss() }
         sessions.entries.removeIf { (_, value) ->
             val stale = next.none { it === value.record }
             if (stale) value.close()
@@ -245,7 +297,7 @@ internal class PluginHost(
 
     fun revoke(id: String) = edit(id) {
         revokeAccounts().copy(approved = false, enabled = false, services = emptyMap(),
-            grants = PluginGrants(), previous = null)
+            grants = PluginGrants(addresses = grants.addresses.refusals()), previous = null)
     }
 
     fun service(id: String, spec: ServiceSpec, endpoint: String, token: String?, anonymous: Boolean, accounts: Set<String>) =
@@ -575,12 +627,14 @@ internal class PluginHost(
     private fun scope(record: PluginRecord, key: Key) = JSONArray().put(key.source).put(key.account).put(key.login)
         .put(record.login(key.source, key.account)?.stateKey.orEmpty()).toString()
 
-    private inner class Session(val record: PluginRecord, val key: Key) : AutoCloseable {
+    private inner class Session(initial: PluginRecord, val key: Key) : AutoCloseable {
+        val record get() = access.record
         private val valid = AtomicBoolean(true)
         private val identity = key.account.ifEmpty { null }
-        private val credentials = identity?.let { JSONObject(checkNotNull(record.login(key.source, it)).credentials.value) }
-        val data = if (key.login) PluginData(JSONObject()) {} else persistence.state(record, scope(record, key))
-        val access = PluginAccess(record, key.source, identity, credentials?.pluginStringMap().orEmpty(), data) { valid.get() && !closed }
+        private val credentials = identity?.let { JSONObject(checkNotNull(initial.login(key.source, it)).credentials.value) }
+        val data = if (key.login) PluginData(JSONObject()) {} else persistence.state(initial, scope(initial, key))
+        val access = PluginAccess(initial, key.source, identity, credentials?.pluginStringMap().orEmpty(), data,
+            reviewHttp = { before, target -> reviewHttp(before, key.source, target, media = false) }) { valid.get() && !closed }
         private val bridge = DesktopBridge(record, access, key.login, key.verification != null, toast, { packages.pageScript(record, it) },
             { event -> if (records.any { it === record }) health.event(record.id, event) }) {
             changes.value++
@@ -653,6 +707,7 @@ internal class PluginHost(
 
     @Synchronized override fun close() {
         closed = true
+        pendingHttp?.second?.dismiss()
         sessions.values.forEach { it.close() }
         sessions.clear()
         pool.close()

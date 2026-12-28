@@ -60,7 +60,7 @@ private fun Session.TransferBody(
         status = label
         task = jobs.launch(start = CoroutineStart.LAZY) {
             try { diagnostics.measure(event) { operation() } }
-            catch (e: CancellationException) { status = "已暂停。如曾提交写入，请刷新并重新预览。"; throw e }
+            catch (e: CancellationException) { status = "操作已停止。已提交的修改可能保留，请重新读取并预览，核对后再提交。"; throw e }
             catch (e: Exception) {
                 status = if (e is TransferProblem) e.message.orEmpty() else "操作未确认。请检查网络和授权，刷新后重新预览。"
             } finally { task = null }
@@ -74,7 +74,7 @@ private fun Session.TransferBody(
         destination = catalog.targets.singleOrNull { it.id == link?.target }
         status = when {
             entry == null -> "当前没有可迁移的歌单"
-            !link?.creating.isNullOrBlank() -> "请核对上次创建的《${link?.creating}》，选择已有目标。"
+            !link?.creating.isNullOrBlank() -> "请核对上次创建的《${link.creating}》，选择已有目标。"
             link?.pending?.isNotEmpty() == true -> "上次有写入未确认，请重新预览以核实"
             else -> "只会新增歌曲，不删除或覆盖原有曲目"
         }
@@ -105,23 +105,25 @@ private fun Session.TransferBody(
         item {
             PreferenceHeading("歌单迁移")
             Panel {
-                if (!working) {
-                    PreferenceActions {
-                        Choices("从  ${from.name}",sources.filter { it != to }.map { it.name to { chooseFrom(it) } })
-                        Choices("到  ${to.name}",targets.map { target -> target.name to {
-                            if (target == from) chooseFrom(sources.first { it != target })
-                            chooseTo(target)
-                        } })
-                        Pill("读取歌单",R.Refresh) { reload() }
-                    }
-                } else Bar { Pill("暂停") { task?.cancel() } }
+                PreferenceActions {
+                    Choices("从  ${from.name}", if (working) emptyList() else sources.filter { it != to }.map { it.name to { chooseFrom(it) } })
+                    Choices("到  ${to.name}", if (working) emptyList() else targets.map { target -> target.name to {
+                        if (target == from) chooseFrom(sources.first { it != target })
+                        chooseTo(target)
+                    } })
+                    if (working) Pill("停止操作", R.Stop) { task?.cancel() }
+                    else Pill("读取歌单",R.Refresh) { reload() }
+                }
                 Text(status)
                 val catalog = lists
                 val selected = source
                 val target = destination
                 val service = engine
-                if (!working && catalog != null && selected != null && service != null) {
-                    Caption("当前来源账号  ${from.account}    ·    目标账号  ${to.account}")
+                if (catalog != null && selected != null && service != null) {
+                    val registry by online.state.collectAsState()
+                    fun label(s: Source) = registry.accounts.firstOrNull { it.sourceId == s.id && it.id == s.account }
+                        ?.name?.takeIf { it.isNotBlank() }?.let(::reviewLabel) ?: reviewLabel(s.name)
+                    Caption("来源账号  " + label(from) + "    ·    目标账号  " + label(to))
                     val canCreate = "createPlaylist" in to.members && catalog.links[selected.id] == Link()
                     var targetIndex = if (target == null && canCreate) 0 else -1
                     val choices = buildList<Pair<String,() -> Unit>> {
@@ -133,15 +135,15 @@ private fun Session.TransferBody(
                     }
                     Bar {
                         Caption("来源")
-                        Choices(selected.title, catalog.sources.map { it.title to { select(it,catalog) } },
+                        Choices(selected.title, if (working) emptyList() else catalog.sources.map { it.title to { select(it,catalog) } },
                             selectedIndex = catalog.sources.indexOfFirst { it.id == selected.id })
                     }
                     PreferenceActions {
                         Caption("目标")
                         if (choices.isEmpty()) Caption("没有可写入的自建歌单")
-                        else Choices(target?.title ?: if (canCreate) "新建私密歌单" else "请选择目标", choices,
+                        else Choices(target?.title ?: if (canCreate) "新建私密歌单" else "请选择目标", if (working) emptyList() else choices,
                             selectedIndex = targetIndex)
-                        Pill("预览匹配",enabled = target != null || canCreate) {
+                        Pill("预览匹配",enabled = !working && (target != null || canCreate)) {
                             run("transfer.preview", "正在读取曲目…") {
                                 plan = null
                                 expanded = -1
@@ -161,10 +163,10 @@ private fun Session.TransferBody(
                     Title(p.name)
                     Text(p.summary.ifEmpty { "空歌单" })
                     Caption("按来源顺序加入目标歌单${if (service.append) "末尾" else "开头"}，每批最多 50 首并回读确认。")
-                    if (!working && (p.retry || Change.Uncertain in p.changes)) Toggle("重新提交未确认曲目（至少等待 30 秒）",p.retry) {
+                    if (p.retry || Change.Uncertain in p.changes) Toggle("重新提交未确认曲目（至少等待 30 秒）",p.retry, enabled = !working) {
                         plan = p.copy(retry = it)
                     }
-                    if (!working && (p.restore || Change.Removed in p.changes)) Toggle("恢复目标中已移除的曲目",p.restore) {
+                    if (p.restore || Change.Removed in p.changes) Toggle("恢复目标中已移除的曲目",p.restore, enabled = !working) {
                         plan = p.copy(restore = it)
                     }
                     Pill("确认迁移 ${p.additions.size} 首",strong = true, enabled = !working && p.additions.isNotEmpty()) {

@@ -26,9 +26,12 @@ internal data class PluginGrants(
     val deniedFeatures: Set<String> = setOf("prefetch", "automatic", "probe", "reports", "upload"),
     val loginPage: Boolean = false,
     val dynamicMedia: Boolean = false,
+    val httpMode: HttpMode = addresses.legacyHttpMode(),
 ) {
     fun validate(manifest: PluginManifest) {
         require(manifest.permissions.containsAll(permissions) && manifest.hosts.containsAll(hosts)) { "权限超出插件声明" }
+        require(httpMode == HttpMode.Blocked || "net" in permissions) { "HTTP 访问需要网络权限" }
+        require(httpMode != HttpMode.Blocked || addresses.values.none { it.cleartext == true }) { "已禁止 HTTP 访问" }
         require(!loginPage || "ui.web" in permissions && "net" in permissions &&
             manifest.sources.any { "auth@1" in it.requires }) { "交互登录需要网页和网络权限" }
         require(!dynamicMedia || "net" in permissions && "playback" !in deniedFeatures &&

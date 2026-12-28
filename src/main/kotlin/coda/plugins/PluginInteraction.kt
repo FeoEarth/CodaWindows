@@ -40,7 +40,12 @@ internal class PluginIndexReview(
 ) : PluginInteraction<List<String>>()
 
 internal enum class LxAccessMode { Strict, Public, Offline }
-internal class LxAddressReview(val name: String, val origin: String) : PluginInteraction<Boolean>()
+internal enum class HttpMode { Blocked, Ask, Public }
+internal enum class AddressChoice { Deny, Allow, PublicHttp, PublicHttps }
+internal enum class AddressUse { Lx, PluginRequest, PluginAudio }
+internal class AddressReview(
+    val name: String, val origin: String, val use: AddressUse = AddressUse.Lx,
+) : PluginInteraction<AddressChoice>()
 internal class HttpImportReview(origins: List<String>) : PluginInteraction<Unit>() {
     val addresses = origins.groupingBy { it }.eachCount()
     val count = origins.size
@@ -52,14 +57,15 @@ internal class HttpImportReview(origins: List<String>) : PluginInteraction<Unit>
 internal data class LxChoice(
     val hosts: Set<String>, val keepOrigin: Boolean, val automatic: Boolean = false,
     val mode: LxAccessMode = LxAccessMode.Strict, val resetDenied: Boolean = false, val resetApproved: Boolean = false,
-    val offlineStartup: Boolean = false, val askHttp: Boolean = false,
+    val offlineStartup: Boolean = false, val httpMode: HttpMode = HttpMode.Blocked,
+    val forget: Set<String> = emptySet(),
     val allowListedHttp: Boolean? = null, // Unchanged preserves partial grants.
 )
 internal class LxReview(
     val text: String, val hosts: Set<String>, val origin: String?, val keepOrigin: Boolean, val automatic: Boolean,
     val suggestions: List<String> = emptyList(), val mode: LxAccessMode = LxAccessMode.Strict,
     val editing: Boolean = false, val denied: Set<String> = emptySet(), val approved: Set<String> = emptySet(),
-    val offlineStartup: Boolean = false, val askHttp: Boolean = false,
+    val offlineStartup: Boolean = false, val httpMode: HttpMode = HttpMode.Blocked,
     val httpOrigins: Set<String> = emptySet(),
     val enabled: Boolean = true,
     val firstImport: Boolean = false,
@@ -116,7 +122,7 @@ internal class InteractionQueue {
         try {
             return CodaHostJob.attach(request::dismiss).use {
                 val future = request.result
-                val answer = if (request is LxAddressReview) {
+                val answer = if (request is AddressReview) {
                     try { future.get(90, java.util.concurrent.TimeUnit.SECONDS) }
                     catch (_: java.util.concurrent.TimeoutException) { throw LxRequestTimeout() }
                 } else request.result.get()

@@ -41,4 +41,5 @@ data class ExtensionDetails(
     val serviceDescriptions: Map<String, String>,
     val serviceRecommendations: Map<String, String> = emptyMap(),
     val servicePresets: Map<String, String> = emptyMap(),
+    val serviceIssues: Map<String, AccessIssue?> = emptyMap(),
 )

@@ -50,18 +50,19 @@ internal class PluginNetwork(
     }
 
     private fun url(raw: String): HttpUrl {
-        val current = access.grants
-        return authorized(raw, current)
+        return PluginNetworkPolicy.url(raw, access::allowsHost, access.hosts, grants = access.grants,
+            reviewHttp = { target ->
+                checkService(target)
+                access.requestHttp(target)
+            }).also(::checkService)
     }
 
-    private fun authorized(raw: String, grants: PluginGrants) = PluginNetworkPolicy.url(
-        raw, access::allowsHost, access.hosts, grants = grants,
-    ).also { target ->
+    private fun checkService(target: HttpUrl) {
         if (access.manifest.services.any { it.reserves(target) }) denyPlugin("签名请求不能通过普通网络或重定向发送")
     }
 
     private fun cookieHost(host: String): Boolean = try {
-        authorized(HttpUrl.Builder().scheme("https").host(host).build().toString(), access.grants).host == host
+        url(HttpUrl.Builder().scheme("https").host(host).build().toString()).host == host
     } catch (_: Exception) { false }
 
     private fun fetch(args: JSONArray, upload: Boolean, progress: (Long, Long) -> Unit): JSONObject {
@@ -78,6 +79,11 @@ internal class PluginNetwork(
             }
         }
         var verb = options.getString("method").uppercase()
+        // Never ask about a request we cannot send. Recheck the built request on every hop.
+        if (raw.startsWith("http://", ignoreCase = true) && (upload || bytes != null ||
+            access.account != null || authenticating || verb !in setOf("GET", "HEAD") ||
+            options.optJSONObject("headers")?.keySet()?.any { it.lowercase() !in anonymousHttpHeaders } == true))
+            denyPlugin("HTTP 仅支持匿名读取")
         val target = url(raw)
         require(verb in setOf("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"))
         val body: RequestBody? = when {

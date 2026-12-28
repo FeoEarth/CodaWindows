@@ -61,6 +61,8 @@ internal class PluginHttp(
         var hop = 0
         while (hop <= 8) {
             check()
+            // Finish and detach the previous call before a redirect can wait for user consent.
+            if (hop > 0) url(current.url.toString())
 
             // A cookie jar is scoped to domains rather than origins. Do not reconstruct
             // credentials stripped by next() on a redirect to a different port or scheme.
@@ -164,7 +166,7 @@ internal class PluginHttp(
 
     private fun next(request: Request, getBody: RequestBody?, status: Int, location: String): Request {
         if ('\\' in location || location.any { it.code < 32 }) fail()
-        val target = url(request.url.resolve(location)?.toString() ?: fail())
+        val target = request.url.resolve(location) ?: fail()
         val previous = request.url
         if (previous.isHttps && !target.isHttps) denyPlugin("不允许从 HTTPS 降级到 HTTP")
         val sameOrigin = previous.host == target.host && previous.port == target.port && previous.scheme == target.scheme

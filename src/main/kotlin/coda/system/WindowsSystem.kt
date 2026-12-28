@@ -5,7 +5,6 @@ import com.sun.jna.Platform
 import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
 import java.awt.*
-import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -16,7 +15,6 @@ internal const val TOGGLE_LYRICS = "lyrics-toggle"
 internal const val UNLOCK_LYRICS = "lyrics-unlock"
 
 class WindowsSystem : AutoCloseable {
-    private val imagePath = Regex("""[A-Za-z]:[/\\].+\.(?i:png|jpg|jpeg|webp)""")
     private val instance = SingleInstance(dataRoot)
     private val desktop = Mailbox()
     private var worker: Thread? = null
@@ -24,6 +22,8 @@ class WindowsSystem : AutoCloseable {
     @Volatile private var nativeTray = false
     private var lastTooltip = "Coda"
     private val keys = AtomicReference<CompletableFuture<Boolean>?>()
+    // Bits 0..2 correspond to play/pause, previous and next on the desktop STA.
+    val registeredKeys = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
     @Volatile var mediaAvailable = false
         private set
     val trayAvailable get() = nativeTray || icon != null
@@ -48,7 +48,12 @@ class WindowsSystem : AutoCloseable {
                             }
                             "tray" -> return@callback if (trayReady.complete(data.toString() == "1")) 1 else 0
                             "command" -> onCommand(data.toString())
-                            "keys" -> keys.getAndSet(null)?.complete(data.toString() == "1")
+                            "keys" -> {
+                                val reply = data.toString()
+                                val mask = reply.toIntOrNull()?.takeIf { it in 0..7 } ?: 0
+                                registeredKeys.value = mask
+                                keys.getAndSet(null)?.complete(reply == "off" || mask != 0)
+                            }
                             else -> Unit
                         }
                     }
@@ -61,6 +66,7 @@ class WindowsSystem : AutoCloseable {
                 trayReady.complete(false)
                 nativeTray = false
                 mediaAvailable = false
+                registeredKeys.value = 0
                 keys.getAndSet(null)?.complete(false)
             }
         }
@@ -78,7 +84,19 @@ class WindowsSystem : AutoCloseable {
             }
             val tray = TrayIcon(ImageIO.read(requireNotNull(javaClass.getResource("/icon.png"))), "Coda", menu)
             tray.isImageAutoSize = true
-            tray.addActionListener { onCommand("show") }
+            val interval = Toolkit.getDefaultToolkit().getDesktopProperty("awt.multiClickInterval") as? Int ?: 500
+            var lastClick = 0L
+            tray.addMouseListener(object : java.awt.event.MouseAdapter() {
+                override fun mouseClicked(e: java.awt.event.MouseEvent) {
+                    if (e.button == java.awt.event.MouseEvent.BUTTON1 && e.clickCount == 1) {
+                        lastClick = e.`when`
+                        onCommand("show")
+                    }
+                }
+            })
+            tray.addActionListener {
+                if (it.`when` == 0L || it.`when` - lastClick > interval) onCommand("show")
+            }
             SystemTray.getSystemTray().add(tray)
             icon = tray
         }
@@ -90,51 +108,15 @@ class WindowsSystem : AutoCloseable {
         else icon?.displayMessage(title.take(64), text.take(240), TrayIcon.MessageType.INFO)
     }
 
-    private var lastArtworkInput: String? = null
-    private var lastCoverUri = ""
-    private var lastTitle = ""
-    private var lastArtist = ""
-    private var lastAlbum = ""
-    private var lastMediaCover = ""
-    private var lastPlaying = false
-    private var lastPositionMs = -1L
-    private var lastDurationMs = -1L
+    private val media = SystemMedia(desktop::post)
 
     fun update(title: String, artist: String, album: String, playing: Boolean, positionMs: Long, durationMs: Long,
-               artwork: String? = null) {
+               artwork: String? = null, artworkGeneration: Long = 0) {
         val label = if (artist.isBlank()) title else "$title · $artist"
         val tooltip = label.ifBlank { "Coda" }.take(120)
         if (nativeTray && lastTooltip != tooltip && desktop.post("tooltip", tooltip)) lastTooltip = tooltip
         icon?.let { if (it.toolTip != tooltip) it.toolTip = tooltip }
-        if (!mediaAvailable) return
-        val duration = durationMs.coerceIn(0, Long.MAX_VALUE / 10000)
-        val pos = positionMs.coerceIn(0, duration)
-        // A signed remote URL or a network share must never be handed to the shell.
-        val cover = if (artwork == lastArtworkInput) {
-            lastCoverUri
-        } else {
-            val resolved = artwork?.takeIf { it.matches(imagePath) }
-                ?.let { File(it).toPath().toUri().toASCIIString() }.orEmpty()
-            lastArtworkInput = artwork
-            lastCoverUri = resolved
-            resolved
-        }
-        val cleanTitle = title.take(512)
-        val cleanArtist = artist.take(512)
-        val cleanAlbum = album.take(512)
-        if (cleanTitle == lastTitle && cleanArtist == lastArtist && cleanAlbum == lastAlbum &&
-            cover == lastMediaCover && playing == lastPlaying && pos == lastPositionMs && duration == lastDurationMs) {
-            return
-        }
-        if (desktop.post("media", cleanTitle, cleanArtist, cleanAlbum, cover, pos, duration, if (playing) 1 else 0)) {
-            lastTitle = cleanTitle
-            lastArtist = cleanArtist
-            lastAlbum = cleanAlbum
-            lastMediaCover = cover
-            lastPlaying = playing
-            lastPositionMs = pos
-            lastDurationMs = duration
-        }
+        if (mediaAvailable) media.update(title, artist, album, playing, positionMs, durationMs, artwork, artworkGeneration)
     }
 
     fun hotkeys(enabled: Boolean): Boolean {

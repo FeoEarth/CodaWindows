@@ -96,6 +96,11 @@ internal fun fitDragged(bounds: Rectangle, screen: Area, screens: List<Area>, fa
     // A one-sided overflow on a small work area is an actual overrun, including
     // the 522×370 frame returned by Windows on a 512×360 @2x work area.
     val area = screen.rect
+    // A full-height tile has an outer resize border on one side and below.
+    // Keep the tiny-work-area fallback for programmatic min-size overflows.
+    val sideBorder = (area.x - bounds.x in 1..10) || (bounds.x + bounds.width - area.x - area.width in 1..10)
+    val tiled = bounds.y == area.y && bounds.width < area.width && sideBorder && area.contains(visible)
+    if (tiled) return bounds
     val over = bounds.width > area.width &&
         (bounds.x >= area.x || bounds.maxX <= area.maxX) ||
         bounds.height > area.height && bounds.y >= area.y
@@ -260,26 +265,33 @@ private fun Session.initialLyricsBounds(screen: Area, preferred: Rectangle): Rec
     return avoidPlayer(screen.rect, preferred, controls)
 }
 
+internal fun defaultLyricHeight(size: Int, double: Boolean) =
+    if (double) maxOf(140, ceil(size * 2.4).toInt() + 10) else 140
+
+internal fun Session.companionBounds(key: String, center: Boolean, screens: List<Area> = monitors()): Rectangle? {
+    if (screens.isEmpty()) return null
+    val prefix = "ui.$key."
+    val id = prefs.get(prefix + "screen", "")
+    val screen = screens.find { it.id == id } ?: screens.best(window.bounds, window.graphicsConfiguration?.device?.iDstring)
+    val defaultY = if (key == "mini") .12 else .9
+    val x = if (center) .5 else prefs.getDouble(prefix + "x", .5)
+    val savedY = prefs.getDouble(prefix + "y", Double.NaN)
+    val y = if (savedY.isFinite()) savedY else defaultY
+    val w = if (key == "mini") 436 else prefs.getInt(prefix + "width", 780).coerceAtLeast(300)
+    val h = if (key == "mini") 86 else prefs.getInt(prefix + "height", defaultLyricHeight(overlaySize, lyricDouble)).coerceAtLeast(88)
+    val preferred = placement(screen.rect, w, h, x, y)
+    return if (key == "lyrics" && !savedY.isFinite()) initialLyricsBounds(screen, preferred)
+        else preferred
+}
+
 @Composable
 internal fun Session.RestoreBounds(key: String, target: Window, center: Boolean) {
-    val main = window
     DisposableEffect(target, center) {
         val prefix = "ui.$key."
         var initialized = false
         var screens = monitors()
         fun restore() {
-            if (screens.isEmpty()) return
-            val id = prefs.get(prefix + "screen", "")
-            val screen = screens.find { it.id == id } ?: screens.best(main.bounds, main.graphicsConfiguration?.device?.iDstring)
-            val defaultY = if (key == "mini") .12 else .9
-            val x = if (center) .5 else prefs.getDouble(prefix + "x", .5)
-            val savedY = prefs.getDouble(prefix + "y", Double.NaN)
-            val y = if (savedY.isFinite()) savedY else defaultY
-            val w = if (key == "mini") 436 else prefs.getInt(prefix + "width", 780).coerceAtLeast(290)
-            val h = if (key == "mini") 86 else prefs.getInt(prefix + "height", 140).coerceAtLeast(82)
-            val preferred = placement(screen.rect, w, h, x, y)
-            target.bounds = if (key == "lyrics" && !savedY.isFinite()) initialLyricsBounds(screen, preferred)
-                else preferred
+            companionBounds(key, center, screens)?.let { target.bounds = it }
         }
         fun save() {
             if (screens.isEmpty() || target.width < 100 || target.height < 50) return

@@ -146,6 +146,12 @@ class DesktopWorkflowTest {
         assertFalse(sheet.owns(state.copy(currentId = next.id)))
         assertFalse(sheet.owns(state.copy(queue = listOf(slot.copy(song = song.copy(accountId = "b"))))))
         assertFalse(sheet.owns(Playback()))
+        assertFalse(sheet.copy(tool = PlayerTool.LyricSearch).owns(state.copy(currentId = next.id)))
+        for (tool in listOf(PlayerTool.Devices, PlayerTool.Graphics)) {
+            val global = sheet.copy(tool = tool)
+            assertTrue(global.owns(state.copy(currentId = next.id)))
+            assertFalse(global.owns(Playback()))
+        }
     }
 
     @Test fun historyCanBeClearedIsBoundedAndDoesNotBreakOnBadData() {

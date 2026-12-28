@@ -38,7 +38,7 @@ internal class PreparedLx(val id: String, val page: LxReview, val commit: (LxCho
 internal class LxRegistry(
     private val directory: File,
     private val log: coda.Diagnostics? = null,
-    private val reviewAddress: (LxAddressReview) -> Boolean = { it.await() },
+    private val reviewAddress: (AddressReview) -> AddressChoice = { it.await() },
     private val reviewScript: (LxReview) -> LxChoice = { it.await() },
 ) : AutoCloseable {
     private inner class Script(val id: String, val name: String, val source: String, initial: LxAccess,
@@ -53,7 +53,7 @@ internal class LxRegistry(
             private set
         private val asking = ReentrantLock(true)
         @Volatile private var closed = false
-        @Volatile private var prompt: LxAddressReview? = null
+        @Volatile private var prompt: AddressReview? = null
 
         fun platform(source: String) = if (source in quality) source else lxProtocolKey(source)
         fun tiers(source: String) = quality[platform(source)].orEmpty()
@@ -77,20 +77,21 @@ internal class LxRegistry(
                 }
                 val key = url.originKey()
                 check(access.approved.size + access.denied.size < 256) { "地址记录已满，请在音源权限中清理" }
-                val request = LxAddressReview(name, key)
+                val request = AddressReview(name, key)
                 prompt = request
-                val allow = try {
+                val choice = try {
                     if (closed) throw LxDisconnected()
                     log.measure("lx.address") { reviewAddress(request) }
                 } finally { prompt = null }
                 synchronized(this@LxRegistry) {
                     if (closed || Thread.currentThread().isInterrupted) throw LxDisconnected()
-                    val next = access.remember(key, allow)
+                    val next = access.remember(key, choice)
                     // A new script can request access while initializing. Never overwrite the
                     // working installation until the complete candidate has been verified.
                     if (scripts[id] === this) persist(next)
                     access = next
                 }
+                val allow = choice != AddressChoice.Deny
                 log?.event(if (allow) "lx.address.allowed" else "lx.address.denied")
                 if (!allow) denyPlugin("此音源未获准访问该地址")
             } finally { asking.unlock() }
@@ -316,7 +317,7 @@ internal class LxRegistry(
             suggestions = lxSuggestedDomains(candidate.source),
             mode = if (same && (existing.online || editing && !enable)) existing.mode else LxAccessMode.Strict, editing = editing,
             denied = existing.denied, approved = approved,
-            offlineStartup = existing.offlineStartup, askHttp = same && existing.askHttp,
+            offlineStartup = existing.offlineStartup, httpMode = if (same) existing.httpMode else HttpMode.Blocked,
             httpOrigins = candidates.intersect(approved) + (candidates - approved).take(free), enabled = enable,
             firstImport = previous == null)
         return PreparedLx(slot, request) { choice ->

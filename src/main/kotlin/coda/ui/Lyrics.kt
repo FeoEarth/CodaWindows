@@ -7,6 +7,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.*
 import kotlinx.coroutines.delay
@@ -510,9 +515,8 @@ private fun Session.LyricPaneContent(playback: Playback, split: Boolean) {
                 }
             }
         }
-        if (full) {
-            if (split) SplitAnnotations(t)
-        } else {
+        if (full && split && !browsing) SplitAnnotations(t)
+        else if (!full || lines.isNotEmpty() || t.lines.isNotEmpty()) {
             LyricTools(t, playback.song != null, lines.isNotEmpty(), browsing) { browsing = false }
         }
     }
@@ -655,9 +659,33 @@ internal fun Session.setTranslation(value: Boolean) {
 
 @Composable
 internal fun Session.LyricsWindow() {
-    val state = rememberWindowState(position = WindowPosition(Alignment.BottomCenter), width = 760.dp, height = 135.dp)
+    val initial = remember { companionBounds("lyrics", lyricCenter) }
+    val state = rememberWindowState(
+        position = initial?.let { WindowPosition(it.x.dp, it.y.dp) } ?: WindowPosition(Alignment.BottomCenter),
+        width = (initial?.width ?: 780).dp,
+        height = (initial?.height ?: defaultLyricHeight(overlaySize, lyricDouble)).dp,
+    )
+    val keyboard = lyricToolFocus && !lyricLock
+    DisposableEffect(Unit) { onDispose { lyricToolFocus = false } }
     Window({ overlay = false }, state, title = "Coda · 桌面歌词", alwaysOnTop = true, undecorated = true,
-        transparent = true, focusable = false, resizable = !lyricLock) {
+        transparent = true, focusable = keyboard, resizable = !lyricLock, onPreviewKeyEvent = { event ->
+            if (event.key == Key.Escape && event.type == KeyEventType.KeyDown) {
+                lyricToolFocus = false
+                this@LyricsWindow.window.requestFocus()
+                true
+            } else false
+        }) {
+        if (keyboard) {
+            window.FocusMainLayer()
+            DisposableEffect(window) {
+                val listener = object : java.awt.event.WindowAdapter() {
+                    override fun windowLostFocus(e: java.awt.event.WindowEvent) { lyricToolFocus = false }
+                }
+                window.addWindowFocusListener(listener)
+                onDispose { window.removeWindowFocusListener(listener) }
+            }
+            LaunchedEffect(window) { (window.mainLayer() ?: window).requestFocus() }
+        }
         activity.CompanionWindow(window)
         RestoreBounds("lyrics", window, lyricCenter)
         LaunchedEffect(lyricLock, window) {
@@ -688,22 +716,33 @@ private fun Session.cursor(viewport: LyricViewport, offset: Long): LyricPlayback
 @Composable
 private fun Session.OverlayContent() {
     val song by remember(player) { player.contentChanges.distinctSongs() }.collectAsState(player.state.value.song)
-    Row(Modifier.fillMaxSize().padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (!lyricLock) {
-            val playing by remember(player) { player.contentChanges.map { it.playing }.distinctUntilChanged() }
-                .collectAsState(player.state.value.playing)
-            Glyph(if (playing) R.Pause else R.PlayArrow, "播放或暂停", enabled = song != null) { player.toggle() }
-        }
-        Box(Modifier.weight(1f), Alignment.Center) { OverlayLyrics(song) }
-        if (!lyricLock) {
-            Glyph(R.Lock, "锁定位置，可从系统托盘或歌词设置解锁") { lockLyrics(true) }
-            Glyph(R.Close, "关闭桌面歌词") { overlay = false }
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    Box(Modifier.fillMaxSize().hoverable(hover, enabled = !lyricLock).padding(horizontal = 11.dp), Alignment.Center) {
+        val tools = !lyricLock && (hovered || lyricToolFocus)
+        OverlayLyrics(song, tools)
+        if (tools) {
+            val first = remember { FocusRequester() }
+            LaunchedEffect(lyricToolFocus) { if (lyricToolFocus) first.requestFocus() }
+            Row(Modifier.align(Alignment.TopCenter).focusRequester(first).focusGroup()
+                .background(Color(0xED101017), round).padding(horizontal = 4.dp)) {
+                val state by remember(player) {
+                    player.contentChanges.map { it.playing to (it.radioSource == null) }.distinctUntilChanged()
+                }.collectAsState(player.state.value.let { it.playing to (it.radioSource == null) })
+                Glyph(R.FastRewind, "上一首", enabled = song != null && state.second) { player.previous() }
+                Glyph(if (state.first) R.Pause else R.PlayArrow, "播放或暂停", enabled = song != null) { player.toggle() }
+                Glyph(R.FastForward, "下一首", enabled = song != null) { player.next() }
+                Glyph(R.Remove, "缩小字号", enabled = overlaySize > 14) { changeOverlaySize(overlaySize - 2) }
+                Glyph(R.Add, "放大字号", enabled = overlaySize < 64) { changeOverlaySize(overlaySize + 2) }
+                Glyph(R.Lock, "锁定位置，可从系统托盘或歌词设置解锁") { lockLyrics(true) }
+                Glyph(R.Close, "关闭桌面歌词") { overlay = false }
+            }
         }
     }
 }
 
 @Composable
-private fun Session.OverlayLyrics(song: Song?) {
+private fun Session.OverlayLyrics(song: Song?, tools: Boolean) {
     val transcript by app.lyrics.state.collectAsState()
     val t = if (transcript.songKey == song?.key) transcript else Transcript()
     val viewport = t.viewport()
@@ -727,16 +766,20 @@ private fun Session.OverlayLyrics(song: Song?) {
         val second = overlap?.text ?: reading ?: translated ?: rows.getOrNull((primary ?: -1) + 1)?.text
         val double = lyricDouble && second != null
         val measured = rememberTextMeasurer()
-        val size = remember(title, second, double, maxWidth, maxHeight, overlaySize, family) {
+        // Preserve centered text when there is room above it. Only move or
+        // shrink the lines if they would overlap the 34dp toolbar.
+        val lines = if (double) 2.4f else 1.4f
+        val inset = if (tools) (72f + overlaySize * lines - maxHeight.value).coerceIn(0f, 36f) else 0f
+        val size = remember(title, second, double, maxWidth, maxHeight, overlaySize, family, inset) {
             val font = TextStyle(fontFamily = family, fontSize = overlaySize.sp, fontWeight = FontWeight.Bold)
             val pixels = maxOf(1, measured.measure(AnnotatedString(title), font, maxLines = 1).size.width,
                 if (double) measured.measure(AnnotatedString(second.orEmpty()),
                     font.copy(fontSize = (overlaySize * .71f).sp), maxLines = 1).size.width else 0)
             val scale = constraints.maxWidth.toFloat() / pixels
-            minOf(overlaySize.toFloat(), overlaySize * scale, maxHeight.value / if (double) 2.4f else 1.4f)
+            minOf(overlaySize.toFloat(), overlaySize * scale, (maxHeight.value - inset) / lines)
                 .coerceAtLeast(13f)
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.padding(top = inset.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Verse(title, line.takeIf { karaoke }, seconds, size, Color.White, family, TextAlign.Center,
                 overlay = true)
             if (double) Verse(second.orEmpty(), (if (readAlong) line else overlap).takeIf { karaoke },

@@ -59,6 +59,7 @@ data class Page(
     val songs: List<Song> = emptyList(), val entries: List<Entry> = emptyList(),
     val comments: List<Comment> = emptyList(), val more: Boolean = false, val files: List<CloudFile> = emptyList(), val detail: Entry? = null,
     val homeBlocks: List<HomeBlock> = emptyList(),
+    val nextOffset: Int? = null, // Raw provider rows, including unmatched cloud files.
 )
 data class Tier(val selection: Selection, val label: String, val restriction: String? = null)
 data class Qr(val key: String, val png: ByteArray, val prompt: String)
@@ -110,7 +111,11 @@ interface Extensions {
     suspend fun permissionsBatch(ids: List<String>): Int
     suspend fun service(id: String, key: String, endpoint: String, token: String)
 }
+// Never serialize or log this in-memory receipt. It never contains the code.
+class SmsReceipt(val phone: String, val country: String, internal val until: Long)
+
 interface SignIn {
+    fun pendingSms(source: String): SmsReceipt?
     suspend fun select(source: String, account: String?)
     suspend fun logout(source: String, account: String, revoke: Boolean)
     suspend fun webLogin(source: String)

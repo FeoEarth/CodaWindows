@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package coda.plugins
 
+import okhttp3.HttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
@@ -8,14 +9,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** A capability is minted by the host for a single activation. No JS argument
  * can select a different package, account, storage partition, or service. */
 internal class PluginAccess(
-    private val record: PluginRecord,
+    initial: PluginRecord,
     val source: String,
     val account: String?,
     val credentials: Map<String, String>,
     private val data: PluginData,
 
+    private val reviewHttp: ((PluginRecord, HttpUrl) -> PluginGrants)? = null,
     private val current: () -> Boolean,
 ) {
+    @Volatile var record = initial
+        private set
     val manifest = record.manifest
     val digest = record.digest
     val hosts = record.grants.hosts.intersect(manifest.hosts)
@@ -23,6 +27,17 @@ internal class PluginAccess(
     val handles = PluginHandles()
 
     private val closed = AtomicBoolean()
+
+    fun requestHttp(target: HttpUrl): PluginGrants {
+        check()
+        return reviewHttp?.invoke(record, target) ?: denyPlugin("插件无权访问此地址")
+    }
+
+    // Only the host advances a live session after an address prompt. A stale
+    // session can never adopt another installation or a manual permission edit.
+    fun applyHttp(before: PluginRecord, after: PluginRecord) {
+        if (record === before) record = after
+    }
 
     fun check() {
         if (!record.owns(source)) denyPlugin("尚未批准此插件执行该来源")
@@ -62,10 +77,7 @@ internal class PluginAccess(
             if (account == null || account != record.active(source) || account !in binding.accounts)
                 signerFailure("signer-account")
         } else if (!binding.anonymous) signerFailure("signer-permission")
-        // Runtime address decisions can revoke access without replacing the session.
-        val currentGrants = grants
-        val snapshot = if (currentGrants === record.grants) record else record.copy(grants = currentGrants)
-        snapshot.checkServiceNetwork(binding)
+        record.checkServiceNetwork(binding)
         return binding
     }
 

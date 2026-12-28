@@ -26,31 +26,43 @@ internal fun Session.AccountSync(dir: String, scope: String, review: MutableStat
     Text("共享文件中的登录凭据为明文，目录读者可能以你的身份登录。仅在自己控制的私有目录使用。",
         color = colors.error, fontSize = 13.sp, lineHeight = 19.sp)
     Bar {
-        Pill(if (current == null) "读取共享账户" else "重新读取") {
+        Pill(if (current == null) "读取共享账户" else "重新读取", enabled = busy == 0) {
             val location = if (dir == ":icloud:") "iCloud Drive · ${scope.take(8)}" else dir
             ask("读取共享登录记录？", "将从 $location 读取账户文件。此操作不会登录或发布。", "读取") {
                 snapshot = null
                 work { snapshot = library.reviewAccounts(scope) }
             }
         }
-        if (current != null) Pill("收起") { snapshot = null }
+        if (current != null) Pill("收起", enabled = busy == 0) { snapshot = null }
     }
     if (current == null) return
     val local by online.state.collectAsState()
+    fun change(message: String, action: suspend () -> Unit) {
+        if (snapshot !== current || busy != 0) return
+        work {
+            check(snapshot === current) { "共享记录已变化，请重新读取" }
+            try {
+                action()
+                notify(message)
+            } finally {
+                if (snapshot === current) snapshot = null
+            }
+            if (library.accountDestination() == scope) snapshot = library.reviewAccounts(scope)
+        }
+    }
     Text(current.location)
     Title("从本机发布", size = 15)
     if (local.accounts.isEmpty()) Caption("没有可发布的本机账户")
     local.accounts.forEach { account ->
         Bar {
             PreferenceNote(account.label(), Modifier.weight(1f))
-            Pill("发布") {
+            Pill("发布", enabled = busy == 0) {
                 val warning = if (current.offered.any { it.syncID == account.syncID })
                     "同一账户已有共享版本，发布可能覆盖其他设备使用的登录状态。" else ""
                 ask("明文共享登录凭据？",
                     "${account.label()}\n${current.location}\n$warning 其他设备可读取并使用这份凭据。仅发布本次副本，不会自动续传。",
                     "确认发布") {
-                    snapshot = null
-                    work("已发布此账户的登录状态") { library.publishAccount(current, account) }
+                    change("已发布此账户的登录状态") { library.publishAccount(current, account) }
                 }
             }
         }
@@ -61,12 +73,13 @@ internal fun Session.AccountSync(dir: String, scope: String, review: MutableStat
         val exists = local.accounts.any { it.syncID == account.syncID }
         Bar {
             PreferenceNote(account.label(), Modifier.weight(1f))
-            Pill(if (exists) "本机已存在" else "验证并保存", enabled = !exists) {
+            val enabled = local.sources.any { it.id == account.sourceId && !it.matchOnly && it.problem == null }
+            if (!enabled && !exists) Pill("管理插件") { go(Page.Plugins) }
+            else Pill(if (exists) "本机已存在" else "验证并保存", enabled = !exists && busy == 0) {
                 ask("允许插件验证这份凭据？",
                     "${account.label()}\n${current.location}\n凭据将交给此来源已启用的插件进行联网验证，验证通过后在本机加密保存，不切换当前账户。",
                     "验证并保存") {
-                    snapshot = null
-                    work("已保存，可在账户页面切换") { library.receiveAccount(current, account) }
+                    change("已保存，可在账号管理中切换") { library.receiveAccount(current, account) }
                 }
             }
         }
@@ -75,12 +88,11 @@ internal fun Session.AccountSync(dir: String, scope: String, review: MutableStat
     current.published.forEach { account ->
         Bar {
             PreferenceNote(account.label(), Modifier.weight(1f))
-            Pill("撤下") {
+            Pill("撤下", enabled = busy == 0) {
                 ask("从目录撤下本机副本？",
                     "${account.label()}\n${current.location}\n不会撤销服务登录，也不能清除其他设备或历史版本中保存的副本。",
                     "撤下") {
-                    snapshot = null
-                    work("已撤下本机副本") { library.withdrawAccount(current, account) }
+                    change("已撤下本机副本") { library.withdrawAccount(current, account) }
                 }
             }
         }

@@ -4,6 +4,7 @@ package coda.ui
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SubtitlesOff
 import androidx.compose.runtime.*
@@ -89,5 +90,11 @@ internal fun Session.LyricDisplayOptions(focusOnHover: Boolean = false, dismiss:
         focusOnHover = focusOnHover) { select(LyricMode.Desktop) }
     Menu("歌词侧栏 · 窗口内", Mirror.ViewSidebar, enabled = currentSong != null,
         checked = active == LyricMode.Sidebar, focusOnHover = focusOnHover) { select(LyricMode.Sidebar) }
+    if (active == LyricMode.Desktop && !lyricLock) {
+        Menu("键盘操作工具栏", R.Keyboard, focusOnHover = focusOnHover) {
+            dismiss()
+            lyricToolFocus = true
+        }
+    }
     Menu("关闭歌词", R.SubtitlesOff, checked = active == null, focusOnHover = focusOnHover) { select(null) }
 }

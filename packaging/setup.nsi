@@ -24,6 +24,7 @@ VIAddVersionKey "LegalCopyright" "Coda contributors · AGPL-3.0-or-later"
 !define OPENCOMMAND '"$INSTDIR\Coda.exe" "%1"'
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\FeoEarth.Coda"
 Var setupMutex
+Var missingLocation
 Var inApp
 Var restorePrevious
 Var installedVersion
@@ -230,6 +231,22 @@ Function .onInit
   StrCpy $existing 1
   Call checkLocation
   IfErrors badRegistration
+  ; Only a missing leaf below an existing, checked local parent permits recovery.
+  ; Never reinterpret a disconnected drive, inaccessible directory or link as absent.
+  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR")i.r0 ?e'
+  Pop $1
+  StrCmp $0 -1 0 verifyExisting
+  StrCmp $1 2 0 badRegistration
+  StrCmp $inApp 1 badRegistration
+  IfSilent badRegistration
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "原安装目录已不存在：$INSTDIR。是否重新选择安装位置？音乐库、设置和账号数据将保留。" IDYES recoverLocation IDNO cancelRecovery
+cancelRecovery:
+  Abort
+recoverLocation:
+  StrCpy $missingLocation "$INSTDIR"
+  StrCpy $existing 0
+  Goto locationReady
+verifyExisting:
   !insertmacro owned "" "$INSTDIR" badRegistration
   Goto locationReady
 badRegistration:
@@ -301,7 +318,10 @@ Section "Coda"
   IfFileExists "$INSTDIR.previous" conflict
   IfFileExists "$INSTDIR.next" conflict
   IfFileExists "$INSTDIR.rollback" 0 rollbackChecked
-  StrCmp $existing 1 0 conflict
+  ; Recovery at the original location may keep a verified rollback tree.
+  StrCmp $existing 1 verifyRollback
+  StrCmp $missingLocation "$INSTDIR" 0 conflict
+verifyRollback:
   !insertmacro owned "" "$INSTDIR.rollback" conflict
 rollbackChecked:
   StrCpy $installedVersion "${VERSION}"

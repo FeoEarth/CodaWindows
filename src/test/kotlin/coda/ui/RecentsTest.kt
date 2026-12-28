@@ -56,6 +56,13 @@ class RecentsTest {
         assertEquals(2, page.sort)
     }
 
+    @Test fun reportsKeepDeviceIdentityWithoutShowingIdFragments() {
+        val devices = linkedMapOf("uuid1" to "手机", "uuid2" to "手机", "uuid3" to "本机", "uuid4" to "")
+        val names = reportDeviceLabels(devices)
+        assertEquals(devices.keys, names.keys)
+        assertEquals(listOf("手机", "手机 (2)", "本机 (2)", "其他设备"), names.values.toList())
+    }
+
     @Test fun duplicateNamesAreDistinctWithoutExposingDeviceIdsOrExpiredPlatforms() {
         val expired = Account("store", "A", "name", null, expired = true)
         val labels = recentLabels(recentSources(listOf(platform), mapOf(

@@ -176,6 +176,21 @@ class LibraryTest {
         return target
     }
 
+    @Test fun batchRestoreRejectsStaleKeysAndPersistsAllChangesTogether() = runBlocking<Unit> {
+        if (!Files.isExecutable(bin.resolve("ffmpeg"))) return@runBlocking
+        val file = sample()
+        val copy = Files.copy(file, root.resolve("另一首.flac"))
+        library("a").use { a ->
+            val keys = a.scan(listOf(file.toString(), copy.toString())).map { it.key }.toSet()
+            assertEquals(2, keys.size)
+            a.setHidden(keys, true)
+            assertFailsWith<IllegalArgumentException> { a.setHidden(keys + "missing", false) }
+            assertTrue(a.snapshots.value.entries.all { it.hidden })
+            a.setHidden(keys, false)
+        }
+        library("a").use { assertEquals(2, it.state.value.local.size) }
+    }
+
     @Test fun customTagsHiddenAndPartialRescan() = runBlocking<Unit> {
         if (!Files.isExecutable(bin.resolve("ffmpeg"))) return@runBlocking
         val file = sample()

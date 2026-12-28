@@ -22,6 +22,7 @@ case "$mode" in
     if [[ $mode == search-hidpi ]]; then scale=2; screen=3080x2020x24; fi
     ;;
   light) ;;
+  keys|gestures) args=(WindowAudit 1 "$mode") ;;
   audio|audio-hidpi)
     args=(OutputWindowAudit 1)
     sources+=(scripts/OutputWindowAudit.java)
@@ -40,7 +41,7 @@ case "$mode" in
   hidpi) scale=2; screen=3080x2020x24; args=(WindowAudit 2) ;;
   welcome) args=(WindowAudit 1 welcome) ;;
   guide) args=(GettingStartedAudit); sources+=(scripts/GettingStartedAudit.java) ;;
-  *) echo "Usage: $0 [catalog|search|search-hidpi|memory|lyrics|audio|audio-hidpi|restore|playback|sustained|light|dark|hidpi|compat|welcome|guide]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [catalog|search|search-hidpi|memory|lyrics|audio|audio-hidpi|restore|playback|sustained|light|keys|gestures|dark|hidpi|compat|welcome|guide]" >&2; exit 2 ;;
 esac
 for tool in java javac xvfb-run Xvfb xauth dbus-run-session xfwm4 timeout; do
   command -v "$tool" >/dev/null || { echo "Missing: $tool" >&2; exit 1; }

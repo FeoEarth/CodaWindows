@@ -14,6 +14,9 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
+internal fun validDrivePath(path: String) = path.length < 2048 &&
+    (path == "/" || path.startsWith("/") && path.substring(1).split("/").all { it.syncComponent() })
+
 internal enum class DriveState { SIGNED_OUT, SAVED, CODE, ACTIVE }
 
 /** There is only one live Apple session. Ending it invalidates every storage reference. */
@@ -157,7 +160,7 @@ internal class DriveSession(
     fun storage(path: String): SyncStorage {
         val v = epoch.get()
         check(mutable.value == DriveState.ACTIVE) { "请先恢复 iCloud 会话" }
-        require(path == "/" || path.startsWith("/") && path.substring(1).split("/").all { it.syncComponent() })
+        require(validDrivePath(path)) { "请填写以 / 开头的 iCloud 目录，例如 /Documents" }
         return DriveStorage(path) { request -> call(request,v) }
     }
     override fun close() {

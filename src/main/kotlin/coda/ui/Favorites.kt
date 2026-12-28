@@ -158,6 +158,8 @@ private class Destination(val source: Source?, initial: Song?) {
     var matches by mutableStateOf(emptyList<Song>())
     var search by mutableStateOf(false)
     var message by mutableStateOf("")
+    val changes = mutableStateMapOf<Pair<String,String>, Boolean>()
+    var catalog by mutableStateOf<Request?>(null)
     var playlists by mutableStateOf(emptyList<Entry>())
     var liked by mutableStateOf<Entry?>(null)
     var loading by mutableStateOf(false)
@@ -208,23 +210,27 @@ private fun Session.LoadDestination(dest: Destination, original: Song) {
         } catch (e: Exception) { ensureActive(); dest.message = safeError(e) }
     }
     val song = dest.song ?: return
-    LaunchedEffect(song,refresh) {
-        favoriteIndex.load(this@LoadDestination,src,refresh)
-        if ("getUserPlaylists" !in src.members) return@LaunchedEffect
-        dest.loading = true
-        try {
-            val result = favoriteIndex.readers.withPermit { withTimeout(15000) { online.browse(src.id,"getUserPlaylists") } }
-            ensureActive()
-            dest.checkAccount(this@LoadDestination)
-            val lists = result.entries.filter {
+    LaunchedEffect(song,refresh) { favoriteIndex.load(this@LoadDestination,src,refresh) }
+    if ("getUserPlaylists" !in src.members) return
+    val catalog = request(identity = listOf(src,song,refresh)) { offset ->
+        val result = favoriteIndex.readers.withPermit {
+            withTimeout(15000) { online.browse(src.id,"getUserPlaylists",offset) }
+        }
+        dest.checkAccount(this@LoadDestination)
+        result
+    }
+    LaunchedEffect(catalog, catalog.page, catalog.loading, catalog.error) {
+        dest.catalog = catalog
+        dest.loading = catalog.loading
+        dest.error = catalog.error.orEmpty()
+        if (!catalog.loading) {
+            val lists = catalog.page.entries.filter {
                 it.sourceId == src.id && it.accountId == src.account && it.installation == src.installation &&
                     it.category == Category.PLAYLIST
             }.distinctBy { it.orderKey }
             dest.liked = lists.firstOrNull { it.raw.jsonObjectOrNull()?.optBoolean("isLiked") == true }
             if ("updatePlaylistTracks" in src.members) dest.playlists = lists.filter { it.editablePlaylist() }
-            dest.error = if (result.more) "仅显示已读取的歌单" else ""
-        } catch (e: Exception) { ensureActive(); dest.error = safeError(e) }
-        finally { dest.loading = false }
+        }
     }
 }
 
@@ -251,6 +257,7 @@ private fun Session.CollectionRow(name: String, detail: String, picture: Song?, 
         when {
             loading -> CircularProgressIndicator(Modifier.size(18.dp),strokeWidth = 2.dp)
             included == true -> Icon(R.CheckCircle,"已包含这首歌，点击移除",Modifier.size(25.dp),colors.primary)
+            included == false -> Icon(R.RadioButtonUnchecked,"添加",Modifier.size(23.dp),colors.onSurfaceVariant)
             included == null -> {
                 Glyph(R.Remove,"移除",enabled = !favoriteSaving) { change(false) }
                 Glyph(R.Add,"添加",enabled = !favoriteSaving) { change(true) }
@@ -264,7 +271,7 @@ private fun Entry.image() = artwork()
 private fun Entry.count() = raw.jsonObjectOrNull()?.optInt("trackCount",-1)?.takeIf { it >= 0 }?.let { "$it 首" }.orEmpty()
 
 @Composable
-private fun Session.RemoteRow(entry: Entry, song: Song, source: Source, change: (Entry, Boolean) -> Unit) {
+private fun Session.RemoteRow(entry: Entry, song: Song, source: Source, changed: Boolean?, change: (Entry, Boolean) -> Unit) {
     var resolved by remember(entry,song) { mutableStateOf(entry) }
     val readable = "getPlaylistDetail" in source.members
     var loading by remember(entry,song) { mutableStateOf(readable) }
@@ -289,7 +296,7 @@ private fun Session.RemoteRow(entry: Entry, song: Song, source: Source, change: 
     val list = resolved
     if (list.sourceId == entry.sourceId && list.id == entry.id && list.accountId == entry.accountId &&
         list.installation == source.installation && list.editablePlaylist()) {
-        CollectionRow(list.title,list.count(),list.image(),false,included,loading) { change(list,it) }
+        CollectionRow(list.title,list.count(),list.image(),false,changed ?: included,loading && changed == null) { change(list,it) }
     } else Caption(entry.title + " · 当前账号不可编辑")
 }
 
@@ -321,14 +328,20 @@ internal fun Session.FavoriteContent(song: Song, close: () -> Unit) = key(song.k
     var menu by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val active = remember(targets) { mutableStateOf(true) }
-    DisposableEffect(active) { onDispose { active.value = false } }
+    val dirty = remember(active) { mutableStateOf(false) }
+    DisposableEffect(active) {
+        onDispose {
+            active.value = false
+            if (dirty.value) refresh++
+        }
+    }
     fun matches(title: String) = title.contains(query.trim(),ignoreCase = true)
     val shown = targets.filter { dest ->
         val source = dest.source
         query.isBlank() || ((source == null || "likeSong" in source.members) &&
             matches(dest.liked?.title ?: "我喜欢的音乐")) ||
             (if (source == null) local.playlists.any { matches(it.name) }
-             else dest.song == null || dest.loading || dest.error.isNotBlank() || dest.playlists.any { matches(it.title) })
+             else dest.song == null || dest.loading || dest.catalog?.page?.more == true || dest.error.isNotBlank() || dest.playlists.any { matches(it.title) })
     }
     fun save(dest: Destination,title: String,add: Boolean,entry: Entry? = null,localId: String? = null,
              create: Boolean = false) {
@@ -361,16 +374,22 @@ internal fun Session.FavoriteContent(song: Song, close: () -> Unit) = key(song.k
                     } else {
                         check(list.installation == src.installation && list.editablePlaylist()) { "歌单或编辑权限已变化" }
                         online.mutate(src.id,"updatePlaylistTracks",list,listOf(track),enabled = add)
+                        dest.changes[list.id to track.key] = add
                     }
                 }
                 notify(if (add) "已收藏到「$title」" else "已从「$title」中移除")
-                if (active.value) close()
+                if (active.value) {
+                    creating = null
+                    if (create && src != null) dest.catalog?.reload(keepContent = true)
+                }
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 error = if (created) "歌单已创建，未确认歌曲是否已加入，请刷新核对" else safeError(e)
                 if (!active.value) notify(error)
                 creating = null
-            } finally { refresh++ }
+            } finally {
+                if (active.value) dirty.value = true else refresh++
+            }
         }
     }
     val listState = rememberLazyListState()
@@ -382,9 +401,15 @@ internal fun Session.FavoriteContent(song: Song, close: () -> Unit) = key(song.k
             Title("收藏到歌单",Modifier.weight(1f),18)
             val control = Modifier.background(LocalContentColor.current.copy(.08f),CircleShape)
             Box(control) {
-                Glyph(R.Add,"新建歌单并收藏",enabled = !favoriteSaving,size = 20,hit = 36) { menu = true }
+                val creatable = targets.filter { it.canCreate && it.song != null }
+                Glyph(R.Add,"新建歌单并收藏",enabled = !favoriteSaving,size = 20,hit = 36) {
+                    name = ""
+                    privateList = false
+                    creating = creatable.singleOrNull()
+                    menu = creating == null
+                }
                 CodaMenu(menu,{ menu = false }) {
-                    targets.filter { it.canCreate && it.song != null }.forEach { dest ->
+                    creatable.forEach { dest ->
                         Menu(dest.title,onClick = {
                             menu = false
                             name = ""
@@ -472,14 +497,20 @@ internal fun Session.FavoriteContent(song: Song, close: () -> Unit) = key(song.k
                     if ((src == null || "likeSong" in src.members) && matches(title)) item {
                         val included = if (src == null) local.favorites.any { it.key == track.key }
                             else favoriteIndex.includes(src,track)
-                        CollectionRow(title,liked?.count() ?: if (src == null) local.favorites.size.toString() + " 首" else "红心歌曲",
+                        CollectionRow((src?.name ?: "本地") + " · " + title,liked?.count() ?: if (src == null) local.favorites.size.toString() + " 首" else "红心歌曲",
                             liked?.image(),true,included,src != null && favoriteIndex.pending(src)) { save(dest,title,it) }
                     }
                     if (src == null) items(local.playlists.filter { matches(it.name) },key = { "local:" + it.id }) { list ->
                         CollectionRow(list.name,list.songs.size.toString() + " 首",list.songs.firstOrNull(),false,
                             list.songs.any { it.key == song.key }) { save(dest,list.name,it,localId = list.id) }
                     } else items(dest.playlists.filter { matches(it.title) },key = { "remote:" + it.orderKey }) { list ->
-                        RemoteRow(list,track,src) { resolved,add -> save(dest,resolved.title,add,resolved) }
+                        RemoteRow(list,track,src,dest.changes[list.id to track.key]) { resolved,add ->
+                            save(dest,resolved.title,add,resolved)
+                        }
+                    }
+                    val catalog = dest.catalog
+                    if (catalog != null && catalog.page.more && !dest.loading && dest.error.isEmpty()) item {
+                        Pill("加载更多歌单 · " + dest.title, R.ExpandMore, enabled = !favoriteSaving) { catalog.more() }
                     }
                 }
                 if (available.isNotEmpty()) item {

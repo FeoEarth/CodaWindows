@@ -179,9 +179,13 @@ private fun Session.InstalledPlugins(state: PlatformState) {
                             Text("${plugin.version}  ·  ${plugin.sourceSummary()}", maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 color = colors.onSurfaceVariant, fontSize = 12.sp, lineHeight = 17.sp)
                             if (plugin.services.isNotEmpty()) {
-                                val pending = plugin.services.values.any { it.isBlank() }
-                                Line(if (pending) "签名服务 · 待配置" else "签名服务 · 已配置",
-                                    size = 12, color = if (pending) colors.primary else colors.onSurfaceVariant)
+                                val status = when {
+                                    plugin.services.values.any { it.isBlank() } -> "待配置"
+                                    plugin.details?.serviceIssues?.values?.any { it != null } == true -> "待授权"
+                                    else -> null
+                                }
+                                Line("签名服务 · " + (status ?: "当前身份已授权"),
+                                    size = 12, color = if (status != null) colors.primary else colors.onSurfaceVariant)
                             }
                         }
                         PluginStatus(plugin)
@@ -225,11 +229,13 @@ private fun Session.InstalledPlugins(state: PlatformState) {
 @Composable
 private fun Session.PlatformActions(state: PlatformState, plugins: List<Extension> = emptyList()) {
     val ready = state.sources.filter { !it.matchOnly && it.problem == null }
-    val search = ready.any { it.canSearch() }
+    val search = ready.any { it.canSearch() && it.signingIssue == null }
+    val signer = ready.firstOrNull { it.signingIssue != null }
     val login = ready.firstOrNull { it.canSignIn() && it.account.isNullOrBlank() }
-    if (search || login != null || plugins.size > 1) {
+    if (search || login != null || signer != null || plugins.size > 1) {
         PreferenceActions {
             if (search) Pill("去搜歌", R.Search, true) { runCommand(Command.Search) }
+            signer?.signingIssue?.let { issue -> Pill("检查签名授权", R.VerifiedUser) { accessGuide = AccessHelp(issue, signer.id) } }
             if (login != null) Pill("登录账号", R.AccountCircle) { go(Page.Account, login.id) }
             BatchAccess(plugins)
         }
@@ -248,9 +254,11 @@ internal fun PlatformState.installFeedback(previous: List<Extension>): String {
         added == changed.size -> "已安装插件"
         else -> "已安装和更新插件"
     }
-    val search = sources.any { source ->
-        !source.matchOnly && source.problem == null && source.canSearch() && changed.any { it.id == source.pluginId }
+    val available = sources.filter { source ->
+        !source.matchOnly && source.problem == null && changed.any { it.id == source.pluginId }
     }
+    if (available.any { it.signingIssue != null }) return "$result。请先检查当前身份的签名授权。"
+    val search = available.any { it.canSearch() }
     return if (search) "$result。点「去搜歌」查找喜欢的音乐。"
         else "$result。可在「插件」中查看启用状态和权限。"
 }
@@ -487,7 +495,7 @@ private fun Session.CustomSources(plugins: List<Extension>) {
                 PluginImportButtons(lx = true)
                 BatchAccess(plugins)
             }
-            PreferenceNote("可粘贴 LX 脚本、公网直链或 Android 导出的音源。选择按地址授权后，首次访问时再确认。")
+            PreferenceNote("可粘贴 LX 脚本、公网直链或 Android 导出的音源。HTTP 和 HTTPS 可以分别设置。")
             ImportDefaults(lx = true)
             Spacer(Modifier.height(16.dp))
             if (plugins.isEmpty()) PreferenceNote("暂无 LX 音源。导入可信的脚本并审核网络权限后，可在音源优选中选择。")
@@ -557,8 +565,8 @@ private fun Session.LxSource(plugin: Extension) {
         PreferenceNote(if (plugin.lxAutomatic) "已授权自动匹配 · 启用时可自动请求公开歌曲音频" else "仅手动选择或测速 · 可在权限中授权自动匹配")
         PreferenceNote(when {
             "net" !in plugin.permissions -> "暂未授权联网，启用时可选择授权方式"
-            "*" in plugin.hosts -> "允许所有公网域名 · 仅 HTTPS"
-            else -> "按地址授权 · 首次访问时询问"
+            "*" in plugin.hosts -> "允许公网 HTTPS · HTTP 在管理权限中单独设置"
+            else -> "按地址授权 HTTPS · HTTP 在管理权限中单独设置"
         })
         PreferenceActions {
             Pill("管理权限", R.Security) { work { online.permissions(id) } }

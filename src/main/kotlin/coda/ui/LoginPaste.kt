@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package coda.ui
 
-internal const val LOGIN_PASTE_HINT = "检测到登录数据，已拦截。请到「账户 → 从剪贴板导入」，不要发给他人。"
+internal const val LOGIN_PASTE_HINT = "检测到登录数据，已拦截。请到「账号管理 → 从剪贴板导入」，不要发给他人。"
 
 // Match the envelope before any editor truncation or live search suggestion.
 // Avoid JSON decoding and exceptions containing a fragment of the clipboard.

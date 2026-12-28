@@ -7,17 +7,25 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.*
 import androidx.compose.material3.Text
+import coda.cloud.DriveState
 import coda.core.BackupSource
 import coda.library.AccountReview
 
 @Composable
 internal fun Session.SyncSettings(syncDir: String) {
     // An explicit account review belongs to this destination, never to a recycled row.
+    val drive = if (syncDir == ":icloud:") app.drive.state.collectAsState().value else null
     val destination = library.accountDestination()
     val review = remember(syncDir, destination, selection) { mutableStateOf<AccountReview?>(null) }
     SettingsPage {
         settingGroup("同步位置") {
-            PreferenceLink(Page.iCloud, R.Cloud, if (syncDir == ":icloud:") "已连接" else "")
+            PreferenceLink(Page.iCloud, R.Cloud, when (drive) {
+                DriveState.SAVED -> "需恢复会话"
+                DriveState.ACTIVE -> "已连接"
+                DriveState.SIGNED_OUT -> "请登录"
+                DriveState.CODE -> "待验证"
+                null -> ""
+            })
             Text("选择受信任的共享文件夹。手动同步会读写偏好、公开曲目的歌单、喜欢和播放历史。登录后可在同一账户的设备间接力播放队列。")
             if (syncDir.isNotBlank() && syncDir != ":icloud:") PreferenceNote(syncDir)
             PreferenceActions {
@@ -27,7 +35,11 @@ internal fun Session.SyncSettings(syncDir: String) {
                     }
                 }
                 if (syncDir.isNotBlank()) {
-                    Pill("立即同步", R.Sync) { runSync(syncDir) }
+                    when (drive) {
+                        DriveState.SAVED -> Pill("恢复 iCloud 会话", R.Sync, enabled = busy == 0) { work { app.drive.restore() } }
+                        DriveState.SIGNED_OUT, DriveState.CODE -> Pill("继续登录 iCloud") { go(Page.iCloud) }
+                        else -> Pill("立即同步", R.Sync, enabled = busy == 0) { runSync(syncDir) }
+                    }
                     Pill("断开同步目录") { work { library.sync("") } }
                 }
             }
@@ -38,7 +50,8 @@ internal fun Session.SyncSettings(syncDir: String) {
             SyncDomains()
         }
         settingGroup("手动传递登录状态") {
-            AccountSync(syncDir, destination, review)
+            if (drive == null || drive == DriveState.ACTIVE) AccountSync(syncDir, destination, review)
+            else PreferenceNote("请先恢复或登录 iCloud 会话。")
         }
         settingGroup("接力播放") {
             val devices = handoffDevices()
@@ -60,15 +73,19 @@ private fun Session.runSync(path: String) {
 internal fun Session.LocalSettings(folders: List<String>) = SettingsPage {
     settingGroup("本地音乐") {
         HiddenTracks()
-        Pill("添加文件夹", R.FolderOpen) { importFolder() }
-    }
-    items(folders.size, key = { "folder:$it" }) { index ->
-        val path = folders[index]
-        Bar {
-            PreferenceNote(path, Modifier.weight(1f))
-            Glyph(R.RemoveCircleOutline, "移除文件夹") {
-                ask("停止扫描这个文件夹？", "只在这个文件夹里找到的歌曲将从音乐库移除。磁盘上的原文件会保留。\n$path",
-                    "停止扫描", destructive = true) { work { library.removeFolder(path) } }
+        PreferenceLink(Page.Storage, R.Storage, "管理缓存")
+        PreferenceNote("监视文件夹 · ${folders.size} 个")
+        PreferenceActions {
+            Pill("添加文件夹", R.FolderOpen) { importFolder() }
+            Pill("重新扫描", R.Refresh, enabled = busy == 0) { scan() }
+        }
+        LocalRows(folders) { path ->
+            Bar {
+                PreferenceNote(path, Modifier.weight(1f))
+                Glyph(R.RemoveCircleOutline, "移除文件夹") {
+                    ask("停止扫描这个文件夹？", "只在这个文件夹里找到的歌曲将从音乐库移除。磁盘上的原文件会保留。\n$path",
+                        "停止扫描", destructive = true) { work { library.removeFolder(path) } }
+                }
             }
         }
     }
@@ -76,14 +93,10 @@ internal fun Session.LocalSettings(folders: List<String>) = SettingsPage {
         PreferenceActions {
             Pill("导出备份") { choose("导出音乐库备份", save = "Coda.json") { work("已备份") { library.backup(it.first()) } } }
             Pill("恢复备份", enabled = busy == 0) {
-                choose("选择音乐库备份") { reviewBackup(BackupSource.File(it.first())) }
+                choose("选择音乐库备份", extensions = listOf("json")) { reviewBackup(BackupSource.File(it.first())) }
             }
             Pill("恢复上次副本", enabled = busy == 0) {
                 reviewBackup(BackupSource.Previous)
-            }
-            Pill("清理缓存") {
-                ask("清理播放和封面缓存？", "下次在线播放时可能需要重新加载。下载的音乐和原始文件会保留。",
-                    confirm = "清理", destructive = true) { work("已清理") { library.clearCache() } }
             }
         }
     }

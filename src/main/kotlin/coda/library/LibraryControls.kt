@@ -3,6 +3,7 @@ package coda.library
 
 import coda.core.Account
 import coda.core.Library
+import coda.core.ScanReport
 import coda.core.Selection
 import coda.core.Song
 import kotlinx.coroutines.flow.Flow
@@ -47,10 +48,11 @@ internal interface LibraryControls : Library {
         file: String,
     )
 
-    suspend fun hidden(
-        song: Song,
-        value: Boolean,
-    )
+    suspend fun retryScan(paths: List<String>): ScanReport
+
+    suspend fun hidden(song: Song, value: Boolean) = setHidden(setOf(song.key), value)
+
+    suspend fun setHidden(keys: Set<String>, value: Boolean)
 
     suspend fun updateLocal(
         song: Song,

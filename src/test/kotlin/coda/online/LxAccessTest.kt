@@ -130,7 +130,7 @@ class LxAccessTest {
     @Test fun noDomainEntryRequiredAndSuccessfulPlaybackContinuesWithTheSameDecision() {
         val prompts = mutableListOf<String>()
         Diagnostics(root).use { log ->
-            val selection = LxRegistry(store,log, { prompts += it.origin; true }) { strict }.use { lx ->
+            val selection = LxRegistry(store,log, { prompts += it.origin; AddressChoice.Allow }) { strict }.use { lx ->
                 lx.install(script)
                 val selected = lx.tiers(song).single().selection
                 assertTrue("net" in lx.list().single().permissions)
@@ -154,7 +154,7 @@ class LxAccessTest {
     @Test fun clearingApprovalsInvalidatesOnlyThatSourceEvenWithUnchangedDisplay() = runBlocking<Unit> {
         val prompts = AtomicInteger()
         PluginHost(root.resolve("plugins"),PluginCipher(ByteArray(32))).use { host ->
-            LxRegistry(store,reviewAddress = { prompts.incrementAndGet(); true }) {
+            LxRegistry(store,reviewAddress = { prompts.incrementAndGet(); AddressChoice.Allow }) {
                 strict.copy(resetApproved = it.editing)
             }.use { lx ->
                 lx.install(script)
@@ -184,13 +184,13 @@ class LxAccessTest {
                 'http://127.0.0.1/', 'http://user:pass@secret.example.org', 'http://host.local/', 'https://extra.example.org/']
         """.trimIndent()
         val prompts = mutableListOf<String>()
-        val id = LxRegistry(store, reviewAddress = { prompts.add(it.origin); false }) { request ->
+        val id = LxRegistry(store, reviewAddress = { prompts.add(it.origin); AddressChoice.Deny }) { request ->
             if (request.editing) {
                 assertEquals(setOf(media, api), request.httpOrigins)
-                strict.copy(askHttp = true, allowListedHttp = true)
+                strict.copy(httpMode = HttpMode.Ask, allowListedHttp = true)
             } else {
                 assertEquals(setOf(media, api, blocked), request.httpOrigins)
-                strict.copy(askHttp = true)
+                strict.copy(httpMode = HttpMode.Ask)
             }
         }.use { lx ->
             lx.install(source)
@@ -204,9 +204,9 @@ class LxAccessTest {
             assertEquals(listOf(blocked, "$media:8080"), prompts)
             id
         }
-        LxRegistry(store, reviewAddress = { prompts.add(it.origin); false }) { request ->
+        LxRegistry(store, reviewAddress = { prompts.add(it.origin); AddressChoice.Deny }) { request ->
             assertTrue(request.approved.containsAll(request.httpOrigins))
-            strict.copy(askHttp = true, allowListedHttp = false)
+            strict.copy(httpMode = HttpMode.Ask, allowListedHttp = false)
         }.use { lx ->
             lx.restore()
             lx.check(id, media)
@@ -216,13 +216,93 @@ class LxAccessTest {
         }
     }
 
+    @Test fun onePublicDecisionCoversRotatingAudioAndRedirectsWithoutFillingHistory() {
+        val prompts = mutableListOf<String>()
+        val denied = "http://blocked.example.org"
+        val source = """
+            // @name Rotating
+            lx.on('request', async ({info}) => 'http://' + 'cdn' + info.musicInfo.songmid +
+                '.example.org:8080/' + info.type + '?token=private')
+            lx.send('inited',{sources:{kw:{type:'music',actions:['musicUrl'],qualitys:['128k','320k']}}})
+        """.trimIndent()
+        val id = LxRegistry(store, reviewAddress = {
+            prompts += it.origin
+            if (it.origin == denied) AddressChoice.Deny else AddressChoice.PublicHttp
+        }) {
+            assertTrue(it.httpOrigins.isEmpty())
+            strict.copy(httpMode = HttpMode.Ask)
+        }.use { lx ->
+            lx.install(source)
+            val provider = lx.list().single().id
+            assertFailsWith<PluginFailure> { lx.check(provider, denied) }
+            val selections = lx.tiers(song).map { it.selection }
+            repeat(100) { index ->
+                val selection = selections[index % 2]
+                val url = lx.resolve(song.copy(id = index.toString()), selection)
+                assertEquals("http://cdn$index.example.org:8080/${selection.quality}?token=private", url)
+                lx.check(provider, url)
+                lx.check(provider, "http://edge$index.example.org/file")
+                lx.check(provider, "http://other$index.example.org:9090/path")
+            }
+            assertEquals(listOf(denied, "http://cdn0.example.org:8080"), prompts)
+            val review = lx.prepareEdit(provider).page
+            assertEquals(HttpMode.Public, review.httpMode)
+            assertTrue(review.approved.isEmpty())
+            assertEquals(setOf(denied), review.denied)
+            provider
+        }
+        LxRegistry(store, reviewAddress = { fail("unexpected permission request") }) { strict }.use { lx ->
+            lx.restore()
+            lx.check(id, "http://another.example.org/music")
+            for (url in listOf(denied, "http://127.0.0.1", "http://192.168.1.1", "http://8.8.8.8",
+                "http://host.local", "http://user:pass@example.org")) {
+                assertFailsWith<PluginFailure> { lx.check(id, url) }
+            }
+            lx.install(script)
+            val other = lx.list().single { it.id != id }.id
+            assertFailsWith<PluginFailure> { lx.check(other, "http://another.example.org/music") }
+            val before = lx.binding(id)
+            lx.review(id)
+            assertNotEquals(before, lx.binding(id))
+            assertFailsWith<PluginFailure> { lx.check(id, "http://another.example.org/music") }
+            assertEquals(setOf(denied), lx.prepareEdit(id).page.denied)
+        }
+    }
+
+    @Test fun legacyAskAndPublicHttpsNeverGrantPublicHttpAndScriptUpdatesResetIt() {
+        val http = requireNotNull(parseNetworkAddress("http://new.example.org"))
+        val https = requireNotNull(parseNetworkAddress("https://new.example.org"))
+        for (mode in listOf(HttpMode.Blocked, HttpMode.Ask)) {
+            val row = LxAccess(LxAccessMode.Public, httpMode = mode).write(JSONObject())
+            row.remove("httpMode")
+            val old = LxAccess.from(row)
+            assertEquals(mode, old.httpMode)
+            assertTrue(old.decision(http) != true)
+        }
+        val granted = strict.copy(keepOrigin = true, httpMode = HttpMode.Public)
+        val rules = LxAccess.reviewed(granted, LxAccess.offline, false)
+        assertNull(rules.decision(https))
+        assertTrue(rules.decision(http) == true)
+        assertEquals(HttpMode.Blocked, LxAccess.reviewed(granted.copy(mode = LxAccessMode.Offline), rules, true).httpMode)
+        LxRegistry(store, reviewAddress = { fail() }) {
+            assertEquals(HttpMode.Blocked, it.httpMode)
+            if (it.firstImport) granted else strict
+        }.use { lx ->
+            lx.install(script, "https://source.example.org/source.js")
+            val id = lx.list().single().id
+            lx.check(id, http.toString())
+            assertTrue(lx.update(id) { script + "\n// update" })
+            assertFailsWith<PluginFailure> { lx.check(id, http.toString()) }
+        }
+    }
+
     @Test fun httpRequiresSeparateConsentByPortEvenWithPublicHttps() {
         val prompts = mutableListOf<String>()
         val address = "http://media.example.org"
-        val choice = strict.copy(mode = LxAccessMode.Public, askHttp = true)
+        val choice = strict.copy(mode = LxAccessMode.Public, httpMode = HttpMode.Ask)
         val selected = LxRegistry(store, reviewAddress = {
             prompts.add(it.origin)
-            it.origin == address
+            if (it.origin == address) AddressChoice.Allow else AddressChoice.Deny
         }) { choice }.use { lx ->
             lx.install(script.replace("https://", "http://"))
             val selection = lx.tiers(song).single().selection
@@ -236,7 +316,7 @@ class LxAccessTest {
             selection
         }
         LxRegistry(store, reviewAddress = { error("Expected a stored decision") }) {
-            choice.copy(askHttp = false)
+            choice.copy(httpMode = HttpMode.Blocked)
         }.use { lx ->
             lx.restore()
             lx.check(selected.provider, address)
@@ -250,7 +330,7 @@ class LxAccessTest {
     @Test fun publicAccessRequiresExplicitChoiceAndRetainsRefusals() {
         var choice = strict
         val attempts = AtomicInteger()
-        LxRegistry(store,reviewAddress = { attempts.incrementAndGet(); false }) { choice }.use { lx ->
+        LxRegistry(store,reviewAddress = { attempts.incrementAndGet(); AddressChoice.Deny }) { choice }.use { lx ->
             lx.install(script)
             val id = lx.list().single().id
             repeat(2) { assertFailsWith<PluginFailure> { lx.check(id,"https://no.example.org/secret") } }
@@ -263,7 +343,7 @@ class LxAccessTest {
             }
             assertEquals(1,attempts.get())
         }
-        LxRegistry(store,reviewAddress = { attempts.incrementAndGet(); true }) { strict.copy(resetDenied = true) }.use { lx ->
+        LxRegistry(store,reviewAddress = { attempts.incrementAndGet(); AddressChoice.Allow }) { strict.copy(resetDenied = true) }.use { lx ->
             lx.restore()
             val id = lx.list().single().id
             assertFailsWith<PluginFailure> { lx.check(id,"https://no.example.org/path") }
@@ -297,7 +377,7 @@ class LxAccessTest {
         var version = 1
         val prompts = AtomicInteger()
         val link = "https://example.org/secret-path/source.js"
-        LxRegistry(store,reviewAddress = { prompts.incrementAndGet(); true }) { request ->
+        LxRegistry(store,reviewAddress = { prompts.incrementAndGet(); AddressChoice.Allow }) { request ->
             assertEquals("https://example.org",request.origin)
             assertTrue(request.approved.isEmpty())
             assertEquals(LxAccessMode.Strict,request.mode)
@@ -322,18 +402,18 @@ class LxAccessTest {
         LxRegistry(store,reviewAddress = { count.incrementAndGet(); queue.await(it) }) { strict }.use { lx ->
             lx.install(script)
             val id = lx.list().single().id
-            suspend fun pending() = withTimeout(5000) { queue.current.first { it is LxAddressReview } as LxAddressReview }
+            suspend fun pending() = withTimeout(5000) { queue.current.first { it is AddressReview } as AddressReview }
             fun check(url: String) = async(Dispatchers.IO) { runCatching { lx.check(id,url) }.exceptionOrNull() }
             val a = check("https://example.org/a")
             val b = check("https://example.org/b")
-            pending().accept(true)
+            pending().accept(AddressChoice.Allow)
             assertNull(a.await())
             assertNull(b.await())
             assertEquals(1,count.get())
             val c = check("https://another.example.org/")
             val old = pending()
             lx.revoke(id)
-            old.accept(true)
+            old.accept(AddressChoice.Allow)
             assertNotNull(withTimeout(5000) { c.await() })
             assertNull(queue.current.value)
             assertTrue(lx.list().single().permissions.isEmpty())
@@ -342,7 +422,7 @@ class LxAccessTest {
 
     @Test fun scriptHttpIsGatedBeforeNetworkAndBeforeStartupCommit() {
         val asked = mutableListOf<String>()
-        LxRegistry(store,reviewAddress = { asked += it.origin; false }) { strict }.use { lx ->
+        LxRegistry(store,reviewAddress = { asked += it.origin; AddressChoice.Deny }) { strict }.use { lx ->
             assertFailsWith<PluginFailure> {
                 lx.install("""lx.request('https://boot.example.org/path?key=hidden', () => {});""")
             }
@@ -365,7 +445,7 @@ class LxAccessTest {
             lx.request('https://boot.example.org/path?key=hidden', checked)
             lx.request('http://other.example.org/version', checked)
         """.trimIndent()
-        LxRegistry(store,reviewAddress = { asked += it.origin; false }) { choice }.use { lx ->
+        LxRegistry(store,reviewAddress = { asked += it.origin; AddressChoice.Deny }) { choice }.use { lx ->
             lx.install(draft)
             assertContains(lx.resolve(song,lx.tiers(song).single().selection), "media.example.org")
             assertFailsWith<PluginFailure> { lx.check(lx.list().single().id,"https://boot.example.org/forbidden") }
@@ -401,7 +481,7 @@ class LxAccessTest {
         }
         LxServiceCooldown.note(uri,429,"120")
         try {
-            LxRegistry(store,reviewAddress = { true }) { strict }.use { lx ->
+            LxRegistry(store,reviewAddress = { AddressChoice.Allow }) { strict }.use { lx ->
                 lx.install(optional)
                 val before = lx.list().single()
                 val failure = assertFailsWith<LxServiceCoolingDown> { lx.install(required) }
@@ -535,7 +615,7 @@ class LxAccessTest {
             })
         """.trimIndent()
         val choice = strict.copy(offlineStartup = true)
-        LxRegistry(store,reviewAddress = { prompts += it.origin; false }) { choice }.use { lx ->
+        LxRegistry(store,reviewAddress = { prompts += it.origin; AddressChoice.Deny }) { choice }.use { lx ->
             lx.install(source)
             val failure = assertFailsWith<LxInstallFailure> {
                 lx.install("lx.request('https://media.example.org/required', () => {})")
@@ -543,7 +623,7 @@ class LxAccessTest {
             assertEquals(LxIssue.OfflineStartup,failure.issue)
             assertEquals(1,lx.tiers(song).size)
         }
-        LxRegistry(store,reviewAddress = { prompts += it.origin; true }) {
+        LxRegistry(store,reviewAddress = { prompts += it.origin; AddressChoice.Allow }) {
             assertTrue(it.offlineStartup)
             assertTrue(it.denied.isEmpty() && it.approved.isEmpty())
             choice

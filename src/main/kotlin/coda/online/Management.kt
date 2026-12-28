@@ -63,7 +63,12 @@ internal fun packageReviewInfo(
     val changedOrigin = previous != null && staged != null &&
         (previous.indexUrl != staged.indexUrl || (staged.indexUrl == null && previous.origin != staged.origin))
     val conflict = if (installing) conflictText(conflicts(manifest.id, manifest.sources.map { it.id }, records)) else ""
-    val prior = previous?.grants?.retained(manifest, previous.manifest)
+    val prior = previous?.grants?.retained(manifest, previous.manifest)?.let { retained ->
+        // A new package must never inherit blanket HTTP consent, even from the same publisher.
+        if (installing && (staged?.digest != previous.digest || changedOrigin) && retained.httpMode == HttpMode.Public)
+            retained.copy(httpMode = HttpMode.Ask)
+        else retained
+    }
     val enabled = if (incoming != null)
         incoming.approved && incoming.modes.values.any { it != SourceMode.Disabled } else previous?.enabled ?: true
     return PackageReviewInfo(

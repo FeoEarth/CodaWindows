@@ -18,6 +18,14 @@ internal enum class PageLayout(
 
     val wide get() = this != Standard
 
+    // Only the directory needs two short columns. Keep forms and the
+    // type size at the current page layout, including at the default width.
+    fun settingsWidth(available: Dp, fontScale: Float): Dp {
+        val limit = if (wide) directoryWidth else Wide.directoryWidth
+        val column = maxOf(560.dp, 440.dp * fontScale)
+        return if (minOf(limit, available) >= (column + inset.dp) * 2 + columnGap) limit else formWidth
+    }
+
     // A low-height, wide window still has room for two columns. Use the
     // original row height when the playback bar would cover the final links.
     fun spaciousDirectory(available: Dp) = wide && available >= 700.dp

@@ -6,7 +6,11 @@
 
 托盘菜单支持显示窗口、播放暂停、切歌和退出。双击图标显示窗口。通知由系统托盘发送，实际显示受 Windows 通知设置影响。全局快捷键启用后使用 Ctrl + Alt 加空格、左、右分别播放暂停、上一首、下一首。任一注册失败都会撤销本组注册。关闭开关或退出时释放。
 
-`native/system/desktop.cpp` 在独立 STA 的隐藏顶层窗口中接收热键、电源挂起和恢复事件，以 `ISystemMediaTransportControlsInterop.GetForWindow` 连接系统媒体控件。媒体按钮和进度请求回到播放器，歌曲、艺术家、专辑、播放状态、时长、位置和本地封面由应用推送。向系统提供的时间单位是 100 纳秒。只有本地盘符的图片路径会进入缩略图接口。MinGW 的头文件未覆盖部分 WinRT 接口，源文件按 Windows 元数据声明所用前缀，目标限定为 x64。系统媒体接口不可用时，热键和托盘仍可单独工作。
+`native/system/desktop.cpp` 在独立 STA 的隐藏顶层窗口中接收热键、电源挂起和恢复事件，以 `ISystemMediaTransportControlsInterop.GetForWindow` 连接系统媒体控件。媒体按钮和进度请求回到播放器，歌曲、艺术家、专辑、播放状态、时长、位置和本地封面由应用推送。向系统提供的时间单位是 100 纳秒。MinGW 的头文件未覆盖部分 WinRT 接口，源文件按 Windows 元数据声明所用前缀，目标限定为 x64。系统媒体接口不可用时，热键和托盘仍可单独工作。
+
+创建媒体会话的进程是 `CodaVM.exe`。创建窗口前设置进程的 AppUserModelID 为 `FeoEarth.Coda`，并在刷新媒体属性后重新设置 AppMediaId。两个可执行文件共用 Coda 图标和产品名，各自保留原有清单。免安装版也能在当前用户的 `HKCU\Software\Classes\AppUserModelId\FeoEarth.Coda` 提供显示名。仅在新建临时键时写入 `DisplayName=Coda`，不覆盖已有注册，不记录应用所在目录。
+
+封面由应用按原有权限加载。仅当媒体信息变化时，原生桥在调用方的 I/O 线程读取本地图片，限制为 8 MiB。桌面线程用内存流创建 `RandomAccessStreamReference`，系统无需访问图片路径或音源地址。切到无封面的歌曲时清空缩略图。进度与播放状态更新不会重读文件。
 
 ## 打开系统设置
 
@@ -37,3 +41,15 @@
 - `ui.openPage` 沿用 Android 的受限验证文档。按授权 URL 建立来源，拦截主文档并注入随包发布的 coda-page.js。不会执行目标站点根文档。插件可通过 `runScript` 加载包内 JS，使用 `evaluate` 执行带命名参数的异步函数。脚本可读写该隔离页面的内容，请勿在插件脚本窗口输入与当前验证无关的敏感信息。
 - 可编程页面禁止自由导航、表单和子框架。允许的脚本、样式、字体和图片 GET 由宿主检查授权、公共 DNS 和响应上限后返回。fetch 和 XHR 通过桥发送，同源地址及精确声明的 fetchHosts 可用。额外的 `window.webkit.messageHandlers.codaFetch` 仅接受精确声明的 fetchHosts 和 GET、POST，使用对应 URL 的页面 Cookie，过滤手工 Cookie、Host 和伪造来源等头，保留重定向响应，隐藏 Set-Cookie。传输层不自动跟随重定向。单个文本响应上限 1 MiB，静态资源 4 MiB。该脚本环境只提供登录验证需要的浏览器能力，不等同于通用浏览器或操作系统沙箱。
 - 页面显示后用户点关闭会隐藏窗口并向页面派发 `coda:dismiss`。脚本主动 hide 不派发该事件。load 使用原控制器，保留 Cookie，丢弃旧文档回复。渲染器终止后会报告 page-lost 并允许 load 重试。整个浏览器进程中断时需重新发起登录。close 对同一句柄可重复调用，之后其他调用返回 cancelled。
+
+## 验证系统媒体会话
+
+Windows 11 可在独立交互式测试用户下验证系统媒体会话。准备好包含新编译的 `bin\coda_system.dll` 的测试目录，在源码目录使用 JDK 21 和 Windows PowerShell 5.1 运行以下命令。
+
+```powershell
+$env:CODA_TEST_SMTC = "1"
+$env:CODA_TEST_WINDOWS_HOME = (Resolve-Path .\build\stage).Path
+.\gradlew.bat test --rerun-tasks --tests coda.system.SmtcTest
+```
+
+测试通过独立进程读取全局媒体会话，核对应用 ID、显示名、封面文件删除后缩略图是否仍可读取，以及切到无封面歌曲后的清空行为。测试不播放音频。另需用解压后的 `Coda.exe` 在 Windows 11 快速设置和第三方顶栏中确认显示效果。

@@ -10,6 +10,7 @@ struct Tray {
     const UINT taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     NOTIFYICONDATAW icon{};
     bool tracking = false;
+    ULONGLONG lastClick = 0;
 
     bool add() {
         if (!icon.hIcon) return false;
@@ -60,7 +61,13 @@ struct Tray {
     void handle(WPARAM w, LPARAM l, Event event) {
         if (!icon.hIcon || HIWORD(l) != icon.uID) return;
         switch (LOWORD(l)) {
-        case WM_LBUTTONDBLCLK:
+        case NIN_SELECT:
+        case WM_LBUTTONDBLCLK: {
+            const auto now = GetTickCount64();
+            if (!lastClick || now - lastClick > GetDoubleClickTime()) event(L"command", L"show");
+            lastClick = now;
+            return;
+        }
         case NIN_KEYSELECT:
         case NIN_BALLOONUSERCLICK:
             event(L"command", L"show");
@@ -93,6 +100,9 @@ struct Tray {
                 return;
             }
         }
+        SetMenuDefaultItem(menu, 1, FALSE);
+        InsertMenuW(menu, 6, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
+        InsertMenuW(menu, 1, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
         tracking = true;
         SetForegroundWindow(icon.hWnd);
         auto selection = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,

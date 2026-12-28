@@ -101,7 +101,8 @@ internal fun PluginGrants.withDeclaredNetwork(manifest: PluginManifest): PluginG
         } else if (audio == true) next[origin] = (old ?: AddressGrant(origin)).copy(audio = true)
     }
     val publicHosts = manifest.hosts.filter { it !in serviceOnly && SourceAddresses.domain(it.removePrefix("*.")) }
-    return copy(permissions = permissions + "net", hosts = hosts + publicHosts, addresses = next)
+    return copy(permissions = permissions + "net", hosts = hosts + publicHosts, addresses = next,
+        httpMode = if (httpMode == HttpMode.Blocked) next.legacyHttpMode() else httpMode)
 }
 
 internal fun PluginGrants.retained(manifest: PluginManifest, previous: PluginManifest): PluginGrants {
@@ -112,7 +113,7 @@ internal fun PluginGrants.retained(manifest: PluginManifest, previous: PluginMan
     val added = PluginFeatures.available(manifest, null) - PluginFeatures.available(previous, null)
     val keep = copy(permissions = permissions, hosts = hosts.intersect(manifest.hosts),
         deniedFeatures = deniedFeatures + added)
-    if ("net" !in permissions) return keep.copy(addresses = addresses.refusals(), loginPage = false, dynamicMedia = false)
+    if ("net" !in permissions) return keep.copy(addresses = addresses.refusals(), loginPage = false, dynamicMedia = false, httpMode = HttpMode.Blocked)
     val media = manifest.sources.any { "playback.audio@1" in it.requires }
     val old = previous.extensions.network
     val next = manifest.extensions.network

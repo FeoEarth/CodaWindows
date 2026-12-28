@@ -10,6 +10,7 @@ import coda.core.AccessIssue
 import coda.network.originKey
 import coda.online.reviewedOrigin
 import coda.plugins.AddressGrant
+import coda.plugins.HttpMode
 import coda.plugins.PackageDecision
 import coda.plugins.PackageReviewInfo
 import coda.plugins.PluginFeatures
@@ -83,6 +84,13 @@ internal class ReviewDraft(
     var enable by mutableStateOf(info.enabled)
     var login by mutableStateOf(prior?.loginPage == true)
     var cdn by mutableStateOf(prior?.dynamicMedia == true)
+    var httpMode by mutableStateOf(when {
+        "net" !in permissions -> HttpMode.Blocked
+        firstInstall -> defaults.httpMode(lx = false)
+        else -> prior?.httpMode ?: HttpMode.Blocked
+    })
+    var resetHttpDenials by mutableStateOf(false)
+    var forgetHttp by mutableStateOf(emptySet<String>())
     var takeover by mutableStateOf(false)
     val canLogin = "net" in permissions && "ui.web" in permissions && manifest.sources.any { "auth@1" in it.requires }
     val canUseMedia = "net" in permissions && "playback" in available
@@ -139,6 +147,9 @@ internal class ReviewDraft(
     // Match Android's explicit public declarations. Do not copy another
     // plugin's hosts, infer HTTP consent from source code or lift a refusal.
     private val refusals = prior?.addresses.orEmpty().refusals()
+    val deniedHttp = refusals.filter { (origin, rule) -> origin.startsWith("http://") &&
+        rule.publicAccess == false && prior?.addresses?.get(origin)?.localIp == null &&
+        validOrigin(origin) != null }.keys
     private val declared by lazy {
         PluginGrants(addresses = refusals).withDeclaredNetwork(manifest)
     }
@@ -182,6 +193,7 @@ internal class ReviewDraft(
     }
 
     private fun addDeclaredTargets(targets: Map<String, AddressGrant>) {
+        if (httpMode == HttpMode.Blocked && targets.keys.any { it.startsWith("http://") }) httpMode = HttpMode.Ask
         val api = targets.filterValues { it.publicAccess == true }.keys
         val audio = targets.filterValues { it.audio == true }.keys
         origins = changeOrigins(origins, api, true)
@@ -220,13 +232,17 @@ internal class ReviewDraft(
         if (name !in permissions) return
         permissions[name] = value
         if (!value && name in setOf("net", "ui.web")) login = false
-        if (!value && name == "net") cdn = false
+        if (!value && name == "net") {
+            cdn = false
+            httpMode = HttpMode.Blocked
+        }
     }
 
     fun read(): PackageDecision =
         info.decide(enable, confirmOrigin, takeover) {
             val allowed = permissions.filterValues { it }.keys
             val network = "net" in allowed
+            val http = if (network) httpMode else HttpMode.Blocked
             val domains = if (network) hosts.filterValues { it }.keys else emptySet()
 
             fun parse(field: String) =
@@ -235,15 +251,17 @@ internal class ReviewDraft(
                         .lineSequence()
                         .filter(String::isNotBlank)
                         .map(::reviewedOrigin)
+                        .filter { http != HttpMode.Blocked || !it.startsWith("http://") }
                         .toSet()
                 } else {
                     emptySet()
                 }
             val api = parse(origins)
             val audio = parse(media)
+            val retained = refusals - if (resetHttpDenials) deniedHttp else deniedHttp.intersect(forgetHttp)
             val addresses =
-                refusals + (api + audio).associateWith { address ->
-                    val denied = refusals[address]
+                retained + (api + audio).associateWith { address ->
+                    val denied = retained[address]
                     require(denied?.publicAccess != false && denied?.cleartext != false &&
                         (address !in audio || denied?.audio != false)) { "该地址有拒绝记录，请核对网络权限" }
                     AddressGrant(
@@ -262,6 +280,7 @@ internal class ReviewDraft(
                 denied,
                 network && "ui.web" in allowed && login,
                 network && "playback" !in denied && cdn,
+                http,
             )
         }
 }

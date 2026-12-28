@@ -68,6 +68,12 @@ internal class Commands(private val prefs: Preferences) {
     fun reset() {
         Command.entries.forEach { keys[it] = it.shortcut; prefs.remove("key.$it") }
     }
+    fun reset(command: Command): Boolean {
+        if (keys.any { it.key != command && it.value == command.shortcut }) return false
+        keys[command] = command.shortcut
+        prefs.remove("key.$command")
+        return true
+    }
     fun assign(command: Command, code: Int): Boolean {
         if (!shortcutAllowed(command, code) || keys.any { it.key != command && it.value == code }) return false
         keys[command] = code
@@ -102,7 +108,10 @@ internal fun Session.captureBinding(event: KeyEvent): Boolean {
     }
     if (event.key == Key.Escape) binding = null
     else if (event.key.nativeKeyCode !in setOf(VK.VK_CONTROL, VK.VK_SHIFT, VK.VK_ALT)) {
-        if (!commands.assign(action, event.code())) notify("该组合已占用或不可用")
+        if (!commands.assign(action, event.code())) {
+            val conflict = commands.keys.entries.firstOrNull { it.value == event.code() && it.key != action }
+            notify(if (conflict == null) "该组合不可用" else "已由「" + conflict.key.title + "」使用")
+        }
         binding = null
     }
     return true
@@ -184,8 +193,12 @@ private fun Session.ShortcutRows() {
         item {
             Bar {
                 Title("应用内快捷键", Modifier.weight(1f).padding(top=8.dp,bottom=16.dp), 27)
-                Pill("恢复默认") { binding = null; commands.reset() }
+                Pill("恢复默认") {
+                    binding = null
+                    ask("恢复所有应用内快捷键？", "将替换所有自定义组合键。", "恢复默认") { commands.reset() }
+                }
             }
+            PreferenceNote("Esc 固定用于关闭当前层或返回。关闭播放页可以另设快捷键。")
             PreferenceNote("点击组合键后按下新快捷键，Esc 取消。按 Alt 或 F10 打开菜单，左右键切换菜单，上下键选择，Enter 执行。")
             Spacer(Modifier.height(12.dp))
         }
@@ -193,6 +206,10 @@ private fun Session.ShortcutRows() {
             DisposableEffect(cmd) { onDispose { if (binding == cmd) binding = null } }
             Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Line(cmd.title, Modifier.weight(1f))
+                if (commands.keys[cmd] != cmd.shortcut) Pill("重置") {
+                    binding = null
+                    if (!commands.reset(cmd)) notify("默认组合键已被其他命令使用")
+                }
                 Pill(if (binding == cmd) "按下快捷键…" else commands.label(cmd), strong = binding == cmd) {
                     binding = cmd
                 }

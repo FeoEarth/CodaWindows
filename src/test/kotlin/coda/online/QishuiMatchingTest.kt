@@ -74,7 +74,7 @@ class QishuiMatchingTest {
     ) = runBlocking {
         PluginHost(root.resolve("plugins"),PluginCipher(ByteArray(32))).use { host ->
             host.catalog(platform,hits,maxSearches,queries,details,audioDuration)
-            LxRegistry(root.resolve("lx"),reviewAddress = { false }) {
+            LxRegistry(root.resolve("lx"),reviewAddress = { AddressChoice.Deny }) {
                 LxChoice(setOf("media.example.org"),false,automatic)
             }.use { lx ->
                 lx.install(script ?: """

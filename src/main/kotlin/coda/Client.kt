@@ -43,7 +43,7 @@ internal class Client(
     private val lx = LxRegistry(data.resolve("lx"), log)
     private val gate = Gateway(host,lx,log)
     override val logins = LoginSharing(gate)
-    private val accounts = Accounts(gate)
+    private val accounts = Accounts(gate, scope)
     private val catalog = MusicCatalog(gate)
     private val management = Management(gate)
     override val online: Online = Platforms(gate,accounts,management,catalog)
@@ -326,8 +326,9 @@ internal class Client(
         combine(timeline,picture) { state, image -> state to image }
             .collect { (state, image) ->
                 val song = state.song
-                system.update(song?.title.orEmpty(),song?.artist.orEmpty(),song?.album.orEmpty(),
-                    state.playing && !state.loading,state.positionMs,state.durationMs,image?.takeIf { it.first == song && it.second == artworkGeneration.value }?.third)
+                val cover = image?.takeIf { it.first == song && it.second == artworkGeneration.value }
+                system.update(song?.title.orEmpty(), song?.artist.orEmpty(), song?.album.orEmpty(),
+                    state.playing && !state.loading, state.positionMs, state.durationMs, cover?.third, cover?.second ?: 0)
                 if (state.playing && !state.loading && song != null && last != state.currentId) {
                     if (preferences.getBoolean("notifications",false)) system.notify(song.title,song.artist)
                     last = state.currentId
@@ -353,6 +354,7 @@ internal class Client(
     override var autoStart: Boolean
         get() = system.autoStart
         set(value) { system.autoStart = value }
+    override val registeredKeys get() = system.registeredKeys
     override fun hotkeys(enabled: Boolean) = system.hotkeys(enabled)
     override fun webVersion() = WebRuntime.version()
     override fun installWeb() = WebRuntime.install()

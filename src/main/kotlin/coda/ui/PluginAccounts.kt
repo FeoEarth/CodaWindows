@@ -162,13 +162,17 @@ private fun Session.Login(source: Source, state: PlatformState, index: Int, last
     Spacer(Modifier.height(15.dp))
 }
 
+internal fun Source.supports(login: LoginRequest): Boolean =
+    id == login.source.id && pluginId == login.source.pluginId && installation == login.source.installation &&
+        account == login.source.account && login.mode in loginModes() && (login.channel == null || login.channel in channels)
+
 @Composable
 internal fun Session.loginPresenter(state: PlatformState): (LoginRequest) -> Unit {
     // Keep the login session independent of lazy row recycling, including while
     // the OS opens a WebView or the user scans a QR code.
     var request by remember(route) { mutableStateOf<LoginRequest?>(null) }
     request?.let { login ->
-        if (login.source !in state.sources) {
+        if (state.sources.none { it.supports(login) }) {
             LaunchedEffect(login) { request = null }
         } else {
             key(login) {
@@ -176,7 +180,7 @@ internal fun Session.loginPresenter(state: PlatformState): (LoginRequest) -> Uni
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                         Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                         Title("登录 · ${reviewLabel(login.source.name)}", Modifier.weight(1f), 17)
-                        PanelClose({ request = null }, "取消登录")
+                        PanelClose({ request = null }, if (login.mode == "sms") "暂时关闭" else "取消登录")
                     }
                     HorizontalDivider(color = colors.outlineVariant)
                     BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false)) {
@@ -204,7 +208,7 @@ internal fun LoginButtons(source: Source, start: (LoginRequest) -> Unit) {
     fun login(mode: String, channel: String? = null) = start(LoginRequest(source, mode, channel))
     PreferenceActions {
         if ("qr" in modes) {
-            if (source.channels.isEmpty()) Pill("扫码登录", R.QrCode) { login("qr") }
+            if (source.channels.size <= 1) Pill("扫码登录", R.QrCode) { login("qr", source.channels.keys.singleOrNull()) }
             else Choices("扫码登录", source.channels.map { (key, title) ->
                 reviewLabel(title) to { login("qr", key) }
             }, R.QrCode)
@@ -252,24 +256,33 @@ internal fun Session.LoginFlow(login: LoginRequest, frame: Dp, dismiss: () -> Un
     var help by remember { mutableStateOf<AccessHelp?>(null) }
     var status by remember { mutableStateOf(if (mode == "web") "请在登录窗口中完成授权" else "正在请求登录…") }
     var image by remember { mutableStateOf<ImageBitmap?>(null) }
-    var smsNumber by remember { mutableStateOf("") }
-    var country by remember { mutableStateOf("86") }
+    val receipt = remember(login) { if (mode == "sms") online.pendingSms(id) else null }
+    var smsNumber by remember { mutableStateOf(receipt?.phone.orEmpty()) }
+    var country by remember { mutableStateOf(receipt?.country ?: "86") }
     var code by remember { mutableStateOf("") }
     var task by remember { mutableStateOf(mode) }
     var loading by remember { mutableStateOf(false) }
-    var sent by remember { mutableStateOf(false) }
+    var sent by remember { mutableStateOf(receipt != null) }
+    var cancel by remember { mutableStateOf(false) }
     var seconds by remember(id) { mutableIntStateOf(online.smsRetrySeconds(id)) }
-    LaunchedEffect(id, seconds > 0) {
-        while (seconds > 0) {
+    LaunchedEffect(id, seconds > 0, sent) {
+        while (seconds > 0 || sent) {
             delay(1000)
             seconds = online.smsRetrySeconds(id)
+            if (sent && task.isEmpty() && online.pendingSms(id) == null) {
+                sent = false
+                code = ""
+                status = "验证码会话已失效，请重新获取"
+            }
         }
     }
     var key by remember { mutableStateOf<String?>(null) }
     DisposableEffect(Unit) {
-        onDispose { scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withContext(NonCancellable) { runCatching { online.cancelLogin(id, key) } }
-        } }
+        onDispose {
+            if (mode != "sms" || cancel) scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                withContext(NonCancellable) { runCatching { online.cancelLogin(id, key) } }
+            }
+        }
     }
     LaunchedEffect(task, refresh) {
         if (task.isBlank()) return@LaunchedEffect
@@ -288,7 +301,11 @@ internal fun Session.LoginFlow(login: LoginRequest, frame: Dp, dismiss: () -> Un
                         status = "已扫码，请在手机或验证窗口中完成确认"
                     })
                 }
-                "sms" -> { status = "请输入区号和手机号"; task = ""; return@LaunchedEffect }
+                "sms" -> {
+                    status = if (sent) "请继续输入短信验证码" else "请输入区号和手机号"
+                    task = ""
+                    return@LaunchedEffect
+                }
                 "send" -> {
                     val number = smsNumber
                     val prefix = country
@@ -301,6 +318,8 @@ internal fun Session.LoginFlow(login: LoginRequest, frame: Dp, dismiss: () -> Un
                 "verify" -> online.smsLogin(id, smsNumber, country, code)
             }
             ensureActive()
+            val issue = online.state.value.sources.firstOrNull { it.id == id && it.pluginId == source.pluginId }?.signingIssue
+            if (issue == AccessIssue.SignerAccount) accessGuide = AccessHelp(issue, id)
             notify("登录成功")
             dismiss()
         } catch (e: Exception) {
@@ -332,7 +351,8 @@ internal fun Session.LoginFlow(login: LoginRequest, frame: Dp, dismiss: () -> Un
     }
     if (mode == "sms") {
         val idle = task.isEmpty() && !loading
-        fun resetCode() {
+        fun resetCode(changed: Boolean = true) {
+            if (sent && changed) scope.launch(start = CoroutineStart.UNDISPATCHED) { online.cancelLogin(id) }
             sent = false
             code = ""
             status = "请输入区号和手机号"
@@ -340,7 +360,7 @@ internal fun Session.LoginFlow(login: LoginRequest, frame: Dp, dismiss: () -> Un
         val ready = idle && seconds == 0 && validSmsNumber(country, smsNumber)
         fun sendCode() {
             if (!ready || task.isNotEmpty()) return
-            resetCode()
+            resetCode(changed = false)
             status = "正在发送验证码…"
             task = "send"
         }
@@ -407,6 +427,10 @@ internal fun Session.LoginFlow(login: LoginRequest, frame: Dp, dismiss: () -> Un
                 task = mode
             }
         }
-        DialogButton("取消", onClick = dismiss)
+        if (mode == "sms" && sent) DialogButton("稍后验证", enabled = !loading && task.isEmpty(), onClick = dismiss)
+        DialogButton(if (mode == "sms" && sent) "取消登录" else "取消") {
+            cancel = true
+            dismiss()
+        }
     }
 }

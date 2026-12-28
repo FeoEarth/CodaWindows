@@ -44,6 +44,7 @@ internal fun Session.SettingsAccounts(state: PlatformState, start: (LoginRequest
                 val step = state.platformStep()
                 Pill(step.label,R.Extension) { go(step.page) }
             }
+            Column(Modifier.padding(9.dp)) { LoginClipboard() }
         }
         return
     }
@@ -103,6 +104,12 @@ internal fun Session.SettingsAccounts(state: PlatformState, start: (LoginRequest
             val selected = targets.find { it.id == login } ?: loginTarget(targets,state.accounts)
             if (selected != null) {
                 LoginPlatform(targets, selected) { login = it.id }
+                val missing = state.missingAccess(selected.id, coda.core.AccessIssue.Login)
+                    ?: selected.signingIssue?.let { coda.core.AccessHelp(it, selected.id) }
+                if (missing != null) Bar {
+                    PreferenceNote(missing.issue.label, Modifier.weight(1f))
+                    AccessLink(missing)
+                }
                 LoginButtons(selected, start)
                 HorizontalDivider(color = colors.outlineVariant)
             }

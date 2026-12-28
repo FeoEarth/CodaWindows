@@ -36,6 +36,14 @@ function Test-Payload([string]$dir) {
         & "$dir\bin\$tool.exe" -version | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "$tool failed" }
     }
+    # The VM owns the media session, even in a portable build.
+    foreach ($app in 'Coda.exe','runtime\bin\CodaVM.exe') {
+        $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $dir $app))
+        if ($version.ProductName -ne 'Coda' -or $version.FileDescription -ne 'Coda' -or
+            $version.OriginalFilename -ne [IO.Path]::GetFileName($app)) {
+            throw "Missing Coda shell identity in $app"
+        }
+    }
     # Exercise both CLIs in the actual extraction path, including all shared
     # codecs. Make a short mono WAV and compare its decoded samples before
     # and after a lossless FLAC round trip.

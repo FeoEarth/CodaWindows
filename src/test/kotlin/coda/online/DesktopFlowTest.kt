@@ -116,8 +116,8 @@ class DesktopFlowTest {
         try {
             withTimeout(20_000) {
                 PluginHost(dir.resolve("plugins"),PluginCipher(ByteArray(32))).use { host ->
-                    LxRegistry(dir.resolve("lx"),reviewAddress = { it.origin == base }) {
-                        LxChoice(emptySet(),false,automatic = true,askHttp = true)
+                    LxRegistry(dir.resolve("lx"),reviewAddress = { if (it.origin == base) AddressChoice.Allow else AddressChoice.Deny }) {
+                        LxChoice(emptySet(),false,automatic = true,httpMode = HttpMode.Ask)
                     }.use { lx ->
                         lx.install("""
                             lx.send('inited',{sources:{qs:{type:'music',actions:['musicUrl'],qualitys:['128k','320k']}}})

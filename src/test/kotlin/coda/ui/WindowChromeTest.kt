@@ -16,6 +16,12 @@ import org.jetbrains.skiko.GraphicsApi
 import kotlin.test.*
 
 class WindowChromeTest {
+    @Test fun firstDesktopLyricWindowFitsLargeDoubleLines() {
+        assertEquals(140, defaultLyricHeight(26, true))
+        assertEquals(140, defaultLyricHeight(64, false))
+        assertEquals(164, defaultLyricHeight(64, true))
+    }
+
     @Test fun shortSearchKeepsControlsInOneRowOnlyWhenTheSourceMenuAlsoFits() {
         for (integrated in listOf(false, true)) {
             assertTrue(WindowChrome(550.dp, 336.dp, false, integrated).inlineSearchActions)
@@ -410,6 +416,24 @@ class WindowChromeTest {
         assertTrue(timer.sleepMenuTitle().contains("停止"))
         timer.sleepMenuRows { scheduled = it }.single { it.enabled }.run()
         assertEquals(0, scheduled)
+    }
+
+    @Test fun firstEnterOnlySelectsAndAltClickDoesNotToggleTheMenu() {
+        val menu = ApplicationMenu()
+        var invoked = 0
+        val actions = listOf(MenuAction("禁用", enabled = false) { fail() }, MenuAction("打开") { invoked++ })
+        fun key(code: Int, down: Boolean = true) = menu.handle(code, down, false, false, false) { actions }
+        key(VK.VK_ALT)
+        menu.pointerPressed()
+        key(VK.VK_ALT, down = false)
+        assertFalse(menu.open)
+        key(VK.VK_F10)
+        assertTrue(key(VK.VK_ENTER))
+        assertEquals(1, menu.index)
+        assertEquals(0, invoked)
+        assertTrue(key(VK.VK_SPACE))
+        assertEquals(1, invoked)
+        assertFalse(menu.open)
     }
 
     @Test fun keyboardWrapsSkipsDisabledRowsAndLeavesOneLevelAtATime() {

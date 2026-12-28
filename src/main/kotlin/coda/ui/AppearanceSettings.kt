@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package coda.ui
 
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -33,12 +36,9 @@ internal fun Session.LyricSettings() = SettingsPage {
         Bar {
             Line("歌词字体", Modifier.weight(1f))
             val fonts = availableLyricFonts()
-            val options = remember(this@LyricSettings, fonts) {
-                if (fonts == null) emptyList() else (listOf("") + fonts).map { name ->
-                    name.ifEmpty { "系统默认" } to { lyricFont = name; prefs.put("ui.lyricFont", name) }
-                }
-            }
-            Choices(lyricFont.ifEmpty { "系统默认" }, options)
+            var open by remember { mutableStateOf(false) }
+            Pill(lyricFont.ifEmpty { "系统默认" }, R.UnfoldMore, enabled = fonts != null) { open = true }
+            if (open && fonts != null) LyricFontPicker(fonts) { open = false }
         }
         Toggle("逐字高亮", karaoke) { karaoke = it; prefs.putBoolean("ui.karaoke", it) }
         SettingSlider("歌词字号", lyricSize, 16..42, "") { lyricSize = it; prefs.putInt("ui.lyricSize", it) }
@@ -50,9 +50,59 @@ internal fun Session.LyricSettings() = SettingsPage {
         Toggle("锁定桌面歌词位置", lyricLock) { lockLyrics(it) }
         Toggle("水平居中", lyricCenter, onChange = ::centerLyrics)
         Toggle("双行歌词", lyricDouble) { lyricDouble = it; prefs.putBoolean("ui.lyricDouble", it) }
-        SettingSlider("桌面歌词字号", overlaySize, 14..64, "") { overlaySize = it; prefs.putInt("ui.overlaySize", it) }
+        SettingSlider("桌面歌词字号", overlaySize, 14..64, "", ::changeOverlaySize)
         SettingSlider("背景不透明度", lyricOpacity, 0..100, "%") { lyricOpacity = it; prefs.putInt("ui.lyricOpacity", it) }
-        PreferenceNote("解锁后可拖动桌面歌词。")
+        PreferenceNote("空间不足时歌词会自动缩小。解锁后可拖动边角放大窗口，悬停显示工具栏。")
+        if (overlay && !lyricLock) Pill("键盘操作工具栏", R.Keyboard) { lyricToolFocus = true }
+    }
+}
+
+// Save the original family name so aliases and locale changes don't invalidate a selection.
+private val fontLabels = lazy {
+    val locale = java.util.Locale.SIMPLIFIED_CHINESE
+    runCatching {
+        java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().allFonts.associate {
+            it.getFamily(java.util.Locale.ENGLISH) to it.getFamily(locale)
+        }.filter { (name, label) -> label != name }
+    }.getOrDefault(emptyMap())
+}
+
+@Composable
+private fun Session.LyricFontPicker(fonts: List<String>, dismiss: () -> Unit) {
+    var search by remember { mutableStateOf("") }
+    val labels by produceState<Map<String, String>>(emptyMap()) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { fontLabels.value }
+    }
+    fun label(name: String) = labels[name]?.let { "$it · $name" } ?: name.ifEmpty { "系统默认" }
+    val matches = remember(fonts, search, labels) {
+        (listOf("") + fonts).filter { label(it).contains(search.trim(), ignoreCase = true) }
+    }
+    fun select(name: String) {
+        lyricFont = name
+        prefs.put("ui.lyricFont", name)
+        dismiss()
+    }
+    CodaSheet(dismiss, 420.dp, 480.dp) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Title("歌词字体", Modifier.weight(1f), 17)
+            PanelClose(dismiss)
+        }
+        CodaInput(search, { search = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), "搜索字体",
+            search = true, focusKey = 0, onSubmit = { matches.singleOrNull()?.let(::select) })
+        val list = rememberLazyListState()
+        LaunchedEffect(search) {
+            list.scrollToItem(if (search.isEmpty()) matches.indexOf(lyricFont).coerceAtLeast(0) else 0)
+        }
+        Box(Modifier.fillMaxWidth().weight(1f).padding(12.dp)) {
+            if (matches.isEmpty()) Caption("没有匹配的字体", Modifier.padding(8.dp))
+            LazyColumn(Modifier.fillMaxSize().padding(end = 10.dp), list) {
+                items(matches) { name ->
+                    Menu(label(name), checked = name == lyricFont) { select(name) }
+                }
+            }
+            VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(androidx.compose.ui.Alignment.CenterEnd).fillMaxHeight())
+        }
     }
 }
 
@@ -89,8 +139,7 @@ internal fun Session.AppearanceSettings() = SettingsPage {
     settingGroup("播放器与性能") { PlayerGraphics() }
     settingGroup("桌面歌词") {
         Toggle("显示桌面歌词", overlay) { overlay = it }
-        if (overlay) Toggle("桌面歌词水平居中", lyricCenter, onChange = ::centerLyrics)
         PreferenceNote("在屏幕上悬浮显示当前歌词，解锁后可拖动调整位置。")
-        PreferenceLink(Page.Lyrics,R.Lyrics)
+        PreferenceLink(Page.Lyrics, R.Lyrics, "位置、字号与双行显示")
     }
 }

@@ -17,11 +17,20 @@ class LibraryFilteringTest {
         Song("a", "3", "无关"),
     )
 
+    @Test fun searchAcrossFieldsAndChineseSortingKeepsBlanksLast() {
+        val row = Song("a","a","春日","小林")
+        val rows = listOf(row,Song("a","b","夏日","小周"))
+        for (text in listOf("春日 小林"," 小林   春日 ")) assertEquals(listOf(row),rows.match(text))
+        assertTrue(rows.match("春日 小周").isEmpty())
+        val titles = listOf("", "林", "阿").map { Song("a",it,it) }
+        assertEquals(listOf("阿","林",""),titles.filtered("",1).map { it.title })
+    }
+
     @Test fun filteringPreservesSlotsAndDownloadIdsForEveryOrder() {
         val jobs = songs.mapIndexed { i, song -> Download("job$i", song, DownloadStatus.COMPLETE) }
         val expected = listOf(
             listOf(0, 1, 2, 3), listOf(1, 2, 0, 3), listOf(2, 1, 0, 3),
-            listOf(2, 0, 3, 1), listOf(2, 0, 3, 1), listOf(3, 2, 1, 0),
+            listOf(2, 1, 0, 3), listOf(2, 0, 3, 1), listOf(3, 2, 1, 0),
         )
         expected.forEachIndexed { order, indices ->
             val matches = songs.filtered("  bRAVo ", order)

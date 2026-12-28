@@ -41,7 +41,7 @@ scripts/release.sh
 ## 安装和卸载
 
 - 适用 Windows 10/11 x64。每用户默认安装到 `%LOCALAPPDATA%\Programs\Coda`，添加开始菜单快捷方式、应用卸载项及可用的“打开方式”注册，保留系统默认播放器。NSIS 的安装外壳可为 32 位，应用与目标运行时为 x64。安装和卸载均支持 `/S` 静默运行。
-- 首次交互安装可输入或浏览选择本机固定磁盘的已有父目录，自动追加专用的 `Coda` 子目录。完整路径最多 170 字符，拒绝已有同名目录、目录联接和用户数据目录。静默首装使用默认路径，覆盖安装、升级和回退沿用已登记位置。
+- 首次交互安装可输入或浏览选择本机固定磁盘的已有父目录，自动追加专用的 `Coda` 子目录。完整路径最多 170 字符，拒绝已有同名目录、目录联接和用户数据目录。安装页显示最终目录。静默首装使用默认路径，覆盖安装、升级和回退沿用已登记位置。若确认原目录已经缺失且父目录符合安全要求，手动运行安装程序时可重新选择位置。
 - 首屏显示安装、覆盖安装、升级或回退状态，以及当前用户路径和载荷占用。可选择是否显示桌面快捷方式。全新安装默认勾选，升级沿用桌面图标现状。同名快捷方式指向其他目标时跳过。可从许可页返回调整，完成页可取消马上启动。静默安装不会主动启动客户端。
 - 如提示应用占用，从托盘退出所有 Coda 实例再点重试。先解包到同级 Coda.next，带安装标识的原目录切换为 Coda.previous，再切换新目录。切换失败会尝试恢复旧目录。从应用内启动的升级会保留一份 Coda.rollback，详见 [应用更新](update.md)。如果安装中断，先退出应用并备份残留目录。正式目录缺失且 previous 完整时先还原 previous，再移走遗留的 next 和 previous 后重装。
 - 在 Windows“已安装的应用”中卸载。程序目录由安装器管理，升级或卸载时会被整体删除，勿把音乐或个人文件放在此处。卸载清理对应快捷方式、卸载项、关联项及指向该安装的自启项。用户数据 `%LOCALAPPDATA%\Coda` 保留，删除前请确认本地配置和凭据备份需求。
@@ -52,7 +52,7 @@ scripts/release.sh
 在全新 Windows x64 测试用户的交互桌面中运行。脚本会实际安装、覆盖安装并卸载，保留诊断数据。可传 `-PreviousInstaller` 指定旧版安装包；缺省执行同版本重装。
 
 ```powershell
-.\scripts\windows-smoke.ps1 -Installer .\dist\Coda-0.1.4-windows-x64-installer.exe -Portable .\dist\Coda-0.1.4-windows-x64.zip
+.\scripts\windows-smoke.ps1 -Installer .\dist\Coda-0.1.5-windows-x64-installer.exe -Portable .\dist\Coda-0.1.5-windows-x64.zip
 ```
 
 该脚本检查文件摘要、中文空格目录启动、WAV 转 FLAC 并对比双声道浮点 PCM、第二实例退出、升级与回退、旧文件清理和用户数据保留。另需手动确认“打开方式”打开中文歌曲、播放与切换设备、SMTC、托盘、登录自启、WebView2 交互、真实插件服务和异常恢复。Linux 构建和安装包解包检查均不能证明 Windows 实机通过。
@@ -79,8 +79,8 @@ if ($LASTEXITCODE) { throw 'Shared mode failed' }
 在独立 Windows x64 测试桌面安装 Python 3 和 JDK 21，设置 JAVA_HOME。使用本地可信的便携包。加入 `--dual` 可同时验证普通插件和 LX 的 HTTP 地址审核及重新激活。
 
 ```powershell
-python -X utf8 scripts/windows-playback.py dist/Coda-0.1.4-windows-x64.zip --dual --maximum-mb 150
-python -X utf8 scripts/windows-playback.py dist/Coda-0.1.4-windows-x64.zip --dual --sustained --maximum-mb 150
+python -X utf8 scripts/windows-playback.py dist/Coda-0.1.5-windows-x64.zip --dual --maximum-mb 150
+python -X utf8 scripts/windows-playback.py dist/Coda-0.1.5-windows-x64.zip --dual --sustained --maximum-mb 150
 ```
 
 使用当前提交构建的包。第一条测试连续手动切歌和恢复窗口。第二条只测托盘，把四首各 90 秒的歌加入队列，在隐藏 10 秒后观察约四分钟。每 10 秒确认一次播放进度，每 30 秒唤起一次插件和 LX。要求至少两次自然切歌、八次脚本唤醒，并检查观察期间模拟输出缓冲没有耗尽。两条命令都检查每个后台区间的进程组工作集峰值，单位为十进制 MB。

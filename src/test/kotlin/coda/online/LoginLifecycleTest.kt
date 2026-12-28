@@ -50,6 +50,33 @@ class LoginLifecycleTest {
         assertFailsWith<IllegalStateException> { challenge.requireRecipient("123456", "1") }
     }
 
+    @Test fun oldSmsDeadlineCannotCloseResendAndCompletedSessionsForgetRecipient() = runBlocking {
+        val closed = mutableListOf<LoginChallenge>()
+        val sessions = SourceLogins { _, challenge -> closed.add(challenge) }
+        suspend fun start() = sessions.beginSms("a", "00000000", "852", null, { 0 }) { owner }
+        val first = start()
+        first.sent("00000000", "852", 100)
+        first.sending = false
+        assertSame(first, start())
+        sessions.cancel("a", first, 100)
+        assertSame(first, sessions["a"])
+        first.sent("00000000", "852", 200)
+        first.sending = false
+        sessions.cancel("a", first, 100)
+        first.requireRecipient("00000000", "852")
+        assertTrue(closed.isEmpty())
+        sessions.cancel("a", first, 200)
+        assertNull(sessions["a"])
+        assertNull(first.receipt)
+        assertEquals(listOf(first), closed)
+        val next = start()
+        next.sent("00000000", "852", 300)
+        next.sending = false
+        sessions.complete("a", next) {}
+        assertNull(next.receipt)
+        assertNull(sessions["a"])
+    }
+
     @Test fun pasteSeparatesCallingCodeWithoutStrippingLocalDigits() {
         for (text in listOf("+852 0000 0000", "00852-00000000")) {
             assertEquals("852" to "00000000", smsNumberInput("86", text))

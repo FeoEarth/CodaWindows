@@ -12,6 +12,19 @@ class GettingStartedTest {
     private val drive = setOf("getCloudTracks")
     private val guest = Source("one", "音乐", "radio", drive + "webLogin")
 
+    @Test fun loginFollowsTheSameInstallationAndCurrentAccountThroughStatusUpdates() {
+        val source = guest.copy(installation = "one", members = setOf("sendSmsCode","smsLogin","searchSongs"))
+        val request = LoginRequest(source,"sms",null)
+        assertTrue(source.copy(problem = "暂时不可用").supports(request))
+        assertFalse(source.copy(account = "changed").supports(request))
+        assertFalse(source.copy(installation = "changed").supports(request))
+        assertFalse(source.copy(members = setOf("searchSongs")).supports(request))
+        val pending = source.copy(signingIssue = coda.core.AccessIssue.SignerGuest)
+        val message = PlatformState(listOf(pending),listOf(plugin)).installFeedback(emptyList())
+        assertContains(message,"签名授权")
+        assertFalse("去搜歌" in message)
+    }
+
     @Test fun platformChoicesRetainLongNamesAndDistinguishDuplicateOrBuiltInLabels() {
         val long = guest.copy(name = "NetEase Cloud Music")
         val duplicate = guest.copy(id = "two", name = "音乐")

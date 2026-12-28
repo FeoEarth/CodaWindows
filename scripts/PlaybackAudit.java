@@ -3,6 +3,7 @@
 import coda.core.Song;
 import coda.online.LxRegistry;
 import coda.playback.Output;
+import coda.plugins.HttpMode;
 import coda.plugins.LxAccessMode;
 import coda.plugins.LxChoice;
 import coda.plugins.LxReview;
@@ -172,7 +173,7 @@ public final class PlaybackAudit {
         review.set(lx,(kotlin.jvm.functions.Function1<LxReview,LxChoice>)(request -> {
             if (!Set.of("http://audio.example.org").equals(request.getHttpOrigins()))
                 throw new AssertionError("Unexpected HTTP origin");
-            return new LxChoice(Set.of(), false, false, LxAccessMode.Strict, false, false, false, true, true);
+            return new LxChoice(Set.of(), false, false, LxAccessMode.Strict, false, false, false, HttpMode.Ask, true);
         }));
         lx.install("""
             // @name OfflineTest

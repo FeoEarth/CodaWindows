@@ -220,7 +220,7 @@ internal fun Session.ImportButtons(scanning: Boolean) {
     Pill("导入文件", R.Add, enabled = !scanning) { importFiles() }
 }
 
-internal fun Session.importFiles() = choose("导入音乐文件", multi = true) { scan(it) }
+internal fun Session.importFiles() = choose("导入音乐文件", multi = true, extensions = coda.library.audioExtensions.toList()) { scan(it) }
 
 private fun Session.renameLocal(list: Playlist) {
     ask("歌单重命名", initial = list.name) { work { library.renamePlaylist(list.id, it) } }
@@ -298,7 +298,6 @@ internal fun Session.LibraryView(data: CollectionState, recent: Recents? = null)
                     Box(Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(colors.onSurface.copy(.055f))) {
                         when {
                             list != null -> Glyph(R.Edit, "歌单重命名", hit = hit, size = 20) { renameLocal(list) }
-                            recent != null && recent.options.size > 1 -> RecentSourceButton(recent, hit)
                             else -> Glyph(R.Shuffle, "随机播放", hit = hit, size = 20,
                                 enabled = sorted.isNotEmpty()) { playFromRoute(sorted.shuffled(), radio = false) }
                         }
@@ -432,10 +431,7 @@ internal fun Session.Track(songs: List<Song>, index: Int, versions: List<Song> =
             .contentAction(interaction = interaction) { activate(open) }.padding(horizontal = inset),
             Arrangement.spacedBy(gap), Alignment.CenterVertically) {
             val cover = Modifier.size(artSize).clip(small)
-            val albumLink = if (album == null) cover else cover.semantics {
-                contentDescription = "打开专辑 · ${album.title}"
-            }.contentAction { activate { go(Page.Detail, album.sourceId, entry = album) } }
-            Box(albumLink, Alignment.Center) {
+            Box(cover, Alignment.Center) {
                 Cover(song, Modifier.fillMaxSize(), thumbnail = artSize)
                 if (chosen || playing && !dense || hovered) {
                     Box(Modifier.matchParentSize().background(Color.Black.copy(.44f)))
@@ -443,7 +439,6 @@ internal fun Session.Track(songs: List<Song>, index: Int, versions: List<Song> =
                         chosen -> Icon(R.CheckCircle, "已选中", tint = Color.White)
                         playing && !dense -> TrackIndicator(24, Color.White)
                         r.selected.isNotEmpty() -> Icon(R.Add, "选择", tint = Color.White)
-                        album != null -> Icon(R.Album, null, tint = Color.White)
                         else -> Icon(R.PlayArrow, "播放", tint = Color.White)
                     }
                 }
@@ -464,7 +459,12 @@ internal fun Session.Track(songs: List<Song>, index: Int, versions: List<Song> =
                         Spacer(Modifier.width(3.dp))
                     }
                     if (pending) Caption("待匹配 · $artist")
-                    else if (artists.isEmpty()) Caption(if (song.album.isBlank()) artist else "$artist - ${song.album}")
+                    else if (artists.isEmpty() && album != null) {
+                        Caption(artist)
+                        Caption(" - " + song.album.ifBlank { album.title }, Modifier.clip(small).contentAction {
+                            activate { go(Page.Detail, album.sourceId, entry = album) }
+                        })
+                    } else if (artists.isEmpty()) Caption(if (song.album.isBlank()) artist else "$artist - ${song.album}")
                     else Row(verticalAlignment = Alignment.CenterVertically) {
                         var choosing by remember(songKey) { mutableStateOf(false) }
                         Box {
@@ -480,7 +480,9 @@ internal fun Session.Track(songs: List<Song>, index: Int, versions: List<Song> =
                                 }
                             }
                         }
-                        if (song.album.isNotBlank()) Caption(" - ${song.album}")
+                        if (album != null) Caption(" - " + song.album.ifBlank { album.title },
+                            Modifier.clip(small).contentAction { activate { go(Page.Detail, album.sourceId, entry = album) } })
+                        else if (song.album.isNotBlank()) Caption(" - ${song.album}")
                     }
                 }
             }
@@ -498,7 +500,7 @@ internal fun Session.Track(songs: List<Song>, index: Int, versions: List<Song> =
                     else Line(remember(song.durationMs) { if (song.durationMs > 0) time(song.durationMs) else "–" }, size = 11,
                         color = colors.onSurfaceVariant.copy(.85f))
                 }
-                if (!dense) More(song, versionMenu)
+                if (!dense || hovered && !compactWindow) More(song, versionMenu)
             }
         }
     }
@@ -539,6 +541,15 @@ internal fun Session.actions(song: Song, rowContext: Boolean = true): List<Pair<
     add("加入播放队列" to { enqueueFromRoute(listOf(song)) })
     add("版本与来源" to { go(Page.Matching, song = song) })
     if (song.sourceId == "local" && song.path != null) {
+        add("打开所在目录" to {
+            work {
+                withContext(Dispatchers.IO) {
+                    val folder = File(song.path).absoluteFile.parentFile
+                    check(folder != null && folder.isDirectory) { "目录不存在或不可用" }
+                    java.awt.Desktop.getDesktop().open(folder)
+                }
+            }
+        })
         add("编辑资料" to { editLocal(song) })
         add("隐藏" to { hideLocal(song) })
     }

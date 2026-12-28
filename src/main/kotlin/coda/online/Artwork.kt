@@ -346,7 +346,7 @@ internal class Artwork(
                 fresh()
                 if (enabled && displayOrigin(owner.digest,song.sourceId,owner.grants,target)) {
                     check(!gate.host.paused(owner.id) && owner.manifest.services.none { it.reserves(target) })
-                    PluginNetworkPolicy.url(target.toString(), { it == target.host }, grants = owner.grants)
+                    PluginNetworkPolicy.url(target.toString(), { it == target.host }, grants = owner.grants, dynamicHttp = false)
                 } else gate.host.checkUrl(song.sourceId,target.toString(),false)
             }
             val first = url.sizedArtwork()

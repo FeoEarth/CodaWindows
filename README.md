@@ -10,12 +10,20 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.4/Coda-0.1.4-windows-x64-installer.exe">下载 0.1.4 安装版</a></strong>
-  · <a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.4/Coda-0.1.4-windows-x64.zip">免安装 ZIP</a>
+  <strong><a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.5/Coda-0.1.5-windows-x64-installer.exe">下载 0.1.5 安装版</a></strong>
+  · <a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.5/Coda-0.1.5-windows-x64.zip">免安装 ZIP</a>
   · <a href="https://github.com/FeoEarth/CodaWindows/releases/latest">最新版本</a>
   · <a href="PRIVACY.md">隐私说明</a>
   · <a href="https://github.com/FeoEarth/CodaWindows/issues">反馈问题</a>
 </p>
+
+## 0.1.5 更新
+
+- **按音源授权 HTTP**　在「管理权限」为可信插件或 LX 音源选择[允许公网 HTTP](docs/plugins.md#http-地址)。即使播放地址未提前声明或每首歌都换域名，也无需逐首确认。默认仍按地址询问，已拒绝的地址继续受限。明文内容可能被读取或篡改。
+- **系统媒体面板**　为 Windows 设置 Coda 应用标识，向系统提供可独立读取的封面。切到没有封面的歌曲时清除上一张图片。详见[免安装版问题 #4](https://github.com/FeoEarth/CodaWindows/issues/4)。
+- **播放与登录**　改进跨平台曲目的译名匹配，切换播放来源模式后按新选择重新匹配。短信登录可以在有效期内继续输入验证码。云盘和收藏列表支持继续加载。
+- **队列与桌面歌词**　拖动队列中的歌曲到列表边缘时自动滚动。桌面歌词解锁后，悬停可切歌、调字号或重新锁定。
+- **本地音乐与安装**　拖入单首歌曲后可选择立即播放。扫描结果区分文件缺失和读取失败，支持打开目录和重试。安装程序会显示最终安装目录。
 
 ## 0.1.4 更新
 
@@ -43,10 +51,10 @@
 | 安装版 | 运行安装程序，选择安装位置和快捷方式 | 从托盘退出后运行新安装包，或在应用内更新 |
 | 免安装版 | 将 ZIP 完整解压到新文件夹，打开 `Coda.exe` | 退出后解压到另一个空文件夹，确认可用后再清理旧目录 |
 
-两版共用当前 Windows 用户的音乐库和设置。升级前建议备份重要数据。**当前安装包未使用 Authenticode 签名**，Windows 可能显示“未知发布者”。请从本仓库下载，用 PowerShell 对照 [SHA256SUMS](https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.4/SHA256SUMS) 核对对应文件的 SHA-256。
+两版共用当前 Windows 用户的音乐库和设置。升级前建议备份重要数据。**当前安装包未使用 Authenticode 签名**，Windows 可能显示“未知发布者”。请从本仓库下载，用 PowerShell 对照 [SHA256SUMS](https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.5/SHA256SUMS) 核对对应文件的 SHA-256。
 
 ```powershell
-Get-FileHash .\Coda-0.1.4-windows-x64-installer.exe -Algorithm SHA256
+Get-FileHash .\Coda-0.1.5-windows-x64-installer.exe -Algorithm SHA256
 ```
 
 ## 快速上手

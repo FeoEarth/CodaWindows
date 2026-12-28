@@ -689,6 +689,204 @@ public final class WindowAudit implements PreferencesFactory {
         verifyRecents(frame, keys, songs, out, log);
     }
 
+    private static Frame miniFrame() {
+        return Arrays.stream(Frame.getFrames()).filter(f ->
+            f.isShowing() && f.getTitle().contains("迷你播放器")).findFirst().orElse(null);
+    }
+
+    // Use a visible command for bare Space so this test needs no audio device.
+    private static void dropAudit(Path profile, Path out, PrintWriter log, Frame frame, Robot mouse) throws Exception {
+        var flavor = java.awt.datatransfer.DataFlavor.javaFileListFlavor;
+        var transfer = new java.awt.datatransfer.Transferable() {
+            public java.awt.datatransfer.DataFlavor[] getTransferDataFlavors() {
+                return new java.awt.datatransfer.DataFlavor[]{flavor};
+            }
+            public boolean isDataFlavorSupported(java.awt.datatransfer.DataFlavor f) { return flavor.equals(f); }
+            public Object getTransferData(java.awt.datatransfer.DataFlavor f)
+                    throws java.awt.datatransfer.UnsupportedFlavorException {
+                if (!isDataFlavorSupported(f)) throw new java.awt.datatransfer.UnsupportedFlavorException(f);
+                return List.of(profile.resolve("归途.wav").toFile());
+            }
+        };
+        var source = edt(() -> {
+            var window = new javax.swing.JWindow();
+            var label = new javax.swing.JLabel("Drag the local WAV");
+            window.add(label);
+            window.setBounds(25, 300, 164, 90);
+            java.awt.dnd.DragSource.getDefaultDragSource().createDefaultDragGestureRecognizer(
+                label, java.awt.dnd.DnDConstants.ACTION_COPY, e -> e.startDrag(null, transfer));
+            window.setVisible(true);
+            return window;
+        });
+        Thread.sleep(400);
+        try {
+            mouse.mouseMove(72,340);
+            mouse.mousePress(InputEvent.BUTTON1_DOWN_MASK);
+            try {
+                for (int i=0;i<60;i++) { mouse.mouseMove(72+i*10,340); Thread.sleep(22); }
+                Thread.sleep(350);
+                capture(frame, out, "drop-hint", log);
+            } finally { mouse.mouseRelease(InputEvent.BUTTON1_DOWN_MASK); }
+            awaitState(frame, log, "single-file play offer", 15, s -> s.getScanResult() != null &&
+                s.getScanResult().getPlayKey() != null && !s.getPlayer().getState().getValue().getPlaying() &&
+                s.getPlayer().getState().getValue().getQueue().size() == 80);
+            Thread.sleep(520);
+            capture(frame, out, "drop-success", log);
+        } finally { edt(() -> { source.dispose(); return null; }); }
+    }
+
+    private static void gestureAudit(Path profile, Path out, PrintWriter log) throws Exception {
+        Frame frame = awaitWindow();
+        Robot mouse = new Robot();
+        awaitState(frame, log, "active home", 15, s -> frame.isActive() && s.getRoute().getPage() == Page.Home);
+        var session = edt(() -> CommandsKt.getSessions().get(frame));
+        // Repeated songs must keep their individual queue identities during recycling.
+        var songs = Collections.nCopies(80, tracks(profile).getFirst());
+        edt(() -> { session.getPlayer().enqueue(songs, false); session.setQueue(true); return null; });
+        awaitState(frame, log, "queue", s -> s.getPlayer().getState().getValue().getQueue().size() == songs.size());
+        Thread.sleep(1800);
+        Rectangle f = edt(frame::getBounds);
+        var before = session.getPlayer().getState().getValue();
+        // Start at the second upcoming handle in the 1200px, scale-1 sidebar.
+        int hx = f.x + f.width - 54;
+        mouse.mouseMove(hx, f.y + 326);
+        Thread.sleep(460);
+        capture(frame, out, "queue-start", log);
+        mouse.mousePress(InputEvent.BUTTON1_DOWN_MASK);
+        try {
+            for (int y = 328; y <= 690; y += 10) { mouse.mouseMove(hx, f.y + y); Thread.sleep(30); }
+            Thread.sleep(2100);
+            capture(frame, out, "queue-end", log);
+        } finally { mouse.mouseRelease(InputEvent.BUTTON1_DOWN_MASK); }
+        awaitState(frame, log, "moved beyond first viewport", s -> {
+            var moved = s.getPlayer().getState().getValue();
+            var expected = new ArrayList<>(before.getQueue());
+            int index = moved.getQueue().indexOf(expected.get(2));
+            if (index < 12 || index >= expected.size()) return false;
+            expected.add(index, expected.remove(2));
+            return expected.equals(moved.getQueue()) && Objects.equals(before.getCurrentId(), moved.getCurrentId());
+        });
+        edt(() -> { session.setQueue(false); return null; });
+        dropAudit(profile, out, log, frame, mouse);
+        edt(() -> { session.changeOverlaySize(64); session.setOverlay(true); return null; });
+        awaitState(frame, log, "overlay", s -> desktopLyrics() != null);
+        Frame overlay = edt(WindowAudit::desktopLyrics);
+        Thread.sleep(800);
+        mouse.mouseMove(24, 24);
+        if (edt(overlay::getFocusableWindowState)) throw new AssertionError("Lyrics should not steal focus");
+        if (edt(overlay::getHeight) < 164) throw new AssertionError("First open must fit two large lines");
+        capture(overlay, out, "lyric-large", log);
+        edt(() -> { session.setLyricToolFocus(true); return null; });
+        awaitState(frame, log, "keyboard toolbar", s -> overlay.isActive() &&
+            overlay.getFocusOwner() != null && !overlay.isFocusOwner());
+        Thread.sleep(500);
+        capture(overlay, out, "lyric-tools", log);
+        for (int i = 0; i < 3; i++) press(overlay, mouse, KeyEvent.VK_TAB, false);
+        press(overlay, mouse, KeyEvent.VK_ENTER, false);
+        awaitState(frame, log, "keyboard smaller type", s -> s.getOverlaySize() == 62);
+        press(overlay, mouse, KeyEvent.VK_ESCAPE, false);
+        awaitState(frame, log, "toolbar dismissed", s -> !s.getLyricToolFocus() && !overlay.getFocusableWindowState());
+        Rectangle r = new Rectangle(380, 410, 780, 160);
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+            if (x == 0 && y == 0) continue;
+            edt(() -> { overlay.setBounds(r); return null; });
+            Thread.sleep(260);
+            int px = r.x + r.width / 2 + x * (r.width / 2 - 2);
+            int py = r.y + r.height / 2 + y * (r.height / 2 - 2);
+            mouse.mouseMove(px, py);
+            Thread.sleep(120);
+            mouse.mousePress(InputEvent.BUTTON1_DOWN_MASK);
+            try {
+                for (int i = 1; i <= 10; i++) { mouse.mouseMove(px + 2*x*i, py + 2*y*i); Thread.sleep(26); }
+            } finally { mouse.mouseRelease(InputEvent.BUTTON1_DOWN_MASK); }
+            Thread.sleep(320);
+            Rectangle after = edt(overlay::getBounds);
+            log.println("resize " + x + " " + y + " " + after);
+            if (after.width < r.width + 12*Math.abs(x) || after.height < r.height + 12*Math.abs(y))
+                throw new AssertionError("edge resize failed " + x + "/" + y);
+        }
+        edt(() -> { session.lockLyrics(true); return null; });
+        awaitState(frame, log, "locked", s -> !overlay.isResizable());
+        edt(() -> { session.lockLyrics(false); return null; });
+        awaitState(frame, log, "unlocked", s -> overlay.isResizable());
+        Thread.sleep(600);
+        Rectangle saved = edt(overlay::getBounds);
+        edt(() -> { session.setOverlay(false); return null; });
+        awaitState(frame, log, "closed", s -> desktopLyrics() == null);
+        edt(() -> { session.setOverlay(true); return null; });
+        awaitState(frame, log, "restored", s -> desktopLyrics() != null && desktopLyrics().getBounds().equals(saved));
+        edt(() -> { session.setOverlay(false); return null; });
+        EventQueue.invokeLater(() -> frame.dispatchEvent(new WindowEvent(frame, WindowEvent.WINDOW_CLOSING)));
+    }
+
+    private static void keyboardAudit(Path out, PrintWriter log) throws Exception {
+        Frame frame = awaitWindow();
+        Robot keys = new Robot();
+        awaitState(frame, log, "active home", 15, s -> frame.isActive() && s.getRoute().getPage() == Page.Home);
+        Thread.sleep(800);
+        edt(() -> {
+            var commands = CommandsKt.getSessions().get(frame).getCommands();
+            commands.getKeys().put(coda.ui.Command.Toggle, 0);
+            commands.getKeys().put(coda.ui.Command.Settings, KeyEvent.VK_SPACE);
+            return null;
+        });
+        press(frame, keys, KeyEvent.VK_SPACE, false);
+        awaitState(frame, log, "unhandled Space runs its binding", s -> s.getRoute().getPage() == Page.Settings);
+        Thread.sleep(850);
+        var point = edt(() -> {
+            var commands = CommandsKt.getSessions().get(frame).getCommands();
+            commands.reset();
+            commands.getKeys().put(coda.ui.Command.Toggle, 0);
+            commands.getKeys().put(coda.ui.Command.Mini, KeyEvent.VK_SPACE);
+            return frame.getLocationOnScreen();
+        });
+        // Fixed 1200 dp wide disposable window at 1x. Focus the settings filter.
+        keys.mouseMove(point.x + 930, point.y + 110);
+        keys.mousePress(InputEvent.BUTTON1_DOWN_MASK);
+        keys.mouseRelease(InputEvent.BUTTON1_DOWN_MASK);
+        Thread.sleep(300);
+        press(frame, keys, KeyEvent.VK_SPACE, false);
+        awaitState(frame, log, "editor consumes Space", s -> s.getRoute().getFilter().equals(" ") && !s.getMini());
+        press(frame, keys, KeyEvent.VK_TAB, false);
+        Thread.sleep(300);
+        press(frame, keys, KeyEvent.VK_SPACE, false);
+        awaitState(frame, log, "focused clear button alone handles Space", s ->
+            s.getRoute().getPage() == Page.Settings && s.getRoute().getFilter().isEmpty() && !s.getMini());
+        // Clearing the field returns focus to the editor, which owns Ctrl+M.
+        edt(() -> {
+            var session = CommandsKt.getSessions().get(frame);
+            session.getCommands().reset();
+            session.go(Page.System, "", null, null, "");
+            return null;
+        });
+        Thread.sleep(800);
+        press(frame, keys, KeyEvent.VK_M, true);
+        awaitState(frame, log, "mini player open", s -> s.getMini() && miniFrame() != null);
+        Thread.sleep(800);
+        Frame mini = edt(WindowAudit::miniFrame);
+        capture(mini, out, "mini", log);
+        edt(() -> { frame.setExtendedState(Frame.ICONIFIED); return null; });
+        awaitState(frame, log, "main minimized", s -> (frame.getExtendedState() & Frame.ICONIFIED) != 0);
+        Thread.sleep(400);
+        var location = edt(mini::getLocationOnScreen);
+        keys.mouseMove(location.x + mini.getWidth() - 57, location.y + 33);
+        keys.mousePress(InputEvent.BUTTON1_DOWN_MASK);
+        keys.mouseRelease(InputEvent.BUTTON1_DOWN_MASK);
+        awaitState(frame, log, "return button restores main", s ->
+            !s.getMini() && miniFrame() == null && frame.isActive() && (frame.getExtendedState() & Frame.ICONIFIED) == 0);
+        Thread.sleep(500);
+        press(frame, keys, KeyEvent.VK_M, true);
+        awaitState(frame, log, "mini reopened", s -> s.getMini() && miniFrame() != null);
+        Thread.sleep(800);
+        Frame reopened = edt(WindowAudit::miniFrame);
+        edt(() -> { reopened.toFront(); reopened.requestFocus(); return null; });
+        awaitState(frame, log, "mini returns focus to content", s ->
+            reopened.isActive() && reopened.getFocusOwner() != null && !reopened.isFocusOwner());
+        press(reopened, keys, KeyEvent.VK_ESCAPE, false);
+        awaitState(frame, log, "Escape only closes mini", s -> !s.getMini() && s.getRoute().getPage() == Page.System);
+        EventQueue.invokeLater(() -> frame.dispatchEvent(new WindowEvent(frame, WindowEvent.WINDOW_CLOSING)));
+    }
+
     private static void audit(Path profile, Path out, boolean welcome, boolean batch, PrintWriter log) throws Exception {
         Frame frame = awaitWindow();
         Thread.sleep(4000);
@@ -785,15 +983,17 @@ public final class WindowAudit implements PreferencesFactory {
 
     public static void main(String[] args) throws Exception {
         if (args.length < 2 || args.length > 3 || !args[1].matches("[12]") ||
-            (args.length == 3 && !Set.of("welcome","review","lyrics").contains(args[2])))
-            throw new IllegalArgumentException("WindowAudit <outDirectory> <1|2> [welcome|review|lyrics]");
+            (args.length == 3 && !Set.of("welcome","review","lyrics","keys","gestures").contains(args[2])))
+            throw new IllegalArgumentException("WindowAudit <outDirectory> <1|2> [welcome|review|lyrics|keys|gestures]");
         Path out = Files.createDirectories(Path.of(args[0]).toAbsolutePath());
         boolean welcome = args.length == 3 && args[2].equals("welcome");
         boolean batch = args.length == 3 && args[2].equals("review");
         boolean lyrics = args.length == 3 && args[2].equals("lyrics");
-        if (lyrics && (!"Linux".equals(System.getProperty("os.name")) || System.getenv("DISPLAY") == null ||
+        boolean keys = args.length == 3 && args[2].equals("keys");
+        boolean gestures = args.length == 3 && args[2].equals("gestures");
+        if ((lyrics || keys || gestures) && (!"Linux".equals(System.getProperty("os.name")) || System.getenv("DISPLAY") == null ||
                 !System.getenv("DISPLAY").equals(System.getenv("CODA_DISPOSABLE_X11"))))
-            throw new IllegalStateException("lyrics mode requires a disposable X11 desktop");
+            throw new IllegalStateException("This audit requires a disposable X11 desktop");
         if (batch && !"true".equals(System.getenv("GITHUB_ACTIONS")))
             throw new IllegalStateException("review mode requires a disposable GitHub Actions desktop");
         Path profile = Files.createTempDirectory("coda-window-audit-");
@@ -820,6 +1020,8 @@ public final class WindowAudit implements PreferencesFactory {
         Thread.ofPlatform().daemon().name("audit-capture").start(() -> {
             try {
                 if (lyrics) lyricMemory(profile, out, log);
+                else if (keys) keyboardAudit(out, log);
+                else if (gestures) gestureAudit(profile, out, log);
                 else audit(profile, out, welcome, batch, log);
             }
             catch (Throwable failure) {

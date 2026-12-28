@@ -637,8 +637,7 @@ internal class Streams(
             var verifiedUrl: String? = null
             var verifiedIdentity: Any? = null
             var verifiedGrants: Any? = null
-            val handle = cache.lease(setOfNotNull(source,id,match?.id),url,encryption?.getString("scheme"),encryption?.optString("key").orEmpty(),
-                meta.optBoolean("wholeFile")) { target ->
+            fun verify(target: String) {
                 checkBinding()
                 match?.checkCurrent(gate)
                 if (dedicated) check(gate.allowed(id,"download"))
@@ -651,6 +650,11 @@ internal class Streams(
                     verifiedGrants = currentGrants
                 }
             }
+            // A first-use prompt must not hold the cache's lease/close monitor. Keep
+            // the normal verification inside the lease and on each redirect as well.
+            if (!custom && url.startsWith("http://", ignoreCase = true)) runInterruptible { verify(url) }
+            val handle = cache.lease(setOfNotNull(source,id,match?.id),url,encryption?.getString("scheme"),encryption?.optString("key").orEmpty(),
+                meta.optBoolean("wholeFile"), verify = ::verify)
             val stream = Stream(handle,row.text("quality").orEmpty(),row.text("format").orEmpty(),
                 durationMs = duration,
                 provider = id, pin = java.util.UUID.randomUUID().toString(),

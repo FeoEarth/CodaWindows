@@ -150,44 +150,55 @@ private fun OutputChoice(name: String, detail: String?, chosen: Boolean, follow:
 }
 
 @Composable
-private fun Session.OutputPanel(devices: Outputs, close: () -> Unit, settings: Boolean) {
+private fun Session.OutputChoices(devices: Outputs, close: () -> Unit = {}) {
     val id by player.endpoint.collectAsState()
-    val first = remember { FocusRequester() }
-    CodaOutputFrame(first, settings, close) {
-        val actual = devices.entries.firstOrNull { it.system }
-        OutputChoice("跟随系统默认设备", actual?.name ?: if (!windows) "Java Sound" else null, id == null, true) {
-            player.chooseEndpoint(null)
-            close()
+    val actual = devices.entries.firstOrNull { it.system }
+    OutputChoice("跟随系统默认设备", actual?.name ?: if (!windows) "Java Sound" else null, id == null, true) {
+        player.chooseEndpoint(null)
+        close()
+    }
+    if (windows) {
+        Caption("固定应用输出", Modifier.padding(start = 8.dp,top = 8.dp,bottom = 2.dp), size = 11)
+        val unavailable = devices.issue ?: when {
+            id == null && actual == null -> "系统默认设备不可用"
+            id != null && devices.entries.none { it.id == id } -> "指定设备已断开，请重新连接或切换输出"
+            else -> null
         }
-        if (windows) {
-            Caption("固定应用输出", Modifier.padding(start = 8.dp,top = 8.dp,bottom = 2.dp), size = 11)
-            val unavailable = devices.issue ?: if (id != null && devices.entries.none { it.id == id }) "指定设备已断开" else null
-            if (unavailable != null) Caption(unavailable,Modifier.padding(8.dp))
-            devices.entries.forEach { device ->
-                key(device.id) {
-                    OutputChoice(device.name,if (device.system) "当前系统默认" else "WASAPI", id == device.id,false) {
-                        player.chooseEndpoint(device.id)
-                        close()
-                    }
+        if (unavailable != null) Caption(unavailable,Modifier.padding(8.dp))
+        devices.entries.forEach { device ->
+            key(device.id) {
+                OutputChoice(device.name,if (device.system) "当前系统默认" else "WASAPI", id == device.id,false) {
+                    player.chooseEndpoint(device.id)
+                    close()
                 }
-            }
-            if (settings) {
-                HorizontalDivider(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), color = colors.outlineVariant)
-                Caption("输出模式", Modifier.padding(start = 8.dp, bottom = 3.dp), size = 11)
-                for (mode in OutputMode.entries) {
-                    Menu(mode.title, checked = audioRoute.mode == mode) {
-                        close()
-                        selectOutputMode(mode)
-                    }
-                }
-                audioRoute.deviceFormat?.let { Caption(it, Modifier.padding(horizontal = 8.dp), size = 11) }
             }
         }
     }
 }
 
 @Composable
-private fun Session.CodaOutputFrame(first: FocusRequester, settings: Boolean, close: () -> Unit,
+private fun Session.OutputPanel(devices: Outputs, close: () -> Unit) {
+    val first = remember { FocusRequester() }
+    CodaOutputFrame(first, close) {
+        OutputChoices(devices, close)
+        if (windows) {
+            HorizontalDivider(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), color = colors.outlineVariant)
+            Caption("输出模式", Modifier.padding(start = 8.dp, bottom = 3.dp), size = 11)
+            for (mode in OutputMode.entries) {
+                Menu(mode.title, checked = audioRoute.mode == mode) {
+                    close()
+                    selectOutputMode(mode)
+                }
+            }
+            Text(audioRoute.mode.detail, Modifier.padding(horizontal = 8.dp), color = colors.onSurfaceVariant,
+                fontSize = 12.sp, lineHeight = 17.sp)
+            audioRoute.deviceFormat?.let { Caption(it, Modifier.padding(horizontal = 8.dp), size = 11) }
+        }
+    }
+}
+
+@Composable
+private fun Session.CodaOutputFrame(first: FocusRequester, close: () -> Unit,
                                     rows: @Composable ColumnScope.() -> Unit) {
     CodaPopover(290.dp,close) {
         // Popup is a separate composition. Request focus only after the inner
@@ -203,12 +214,10 @@ private fun Session.CodaOutputFrame(first: FocusRequester, settings: Boolean, cl
                     VerticalScrollbar(rememberScrollbarAdapter(scroll),Modifier.align(Alignment.CenterEnd).fillMaxHeight())
                 }
             }
-            if (settings) {
-                HorizontalDivider(Modifier.padding(horizontal = 14.dp,vertical = 6.dp), color = colors.outlineVariant)
-                if (windows) Menu("声音设置…", Mirror.OpenInNew) { close(); openWindowsSettings(WindowsSettings.Sound) }
-                if (full) Menu("背景与画质", R.Palette) { close(); openGraphics() }
-                Menu("播放设备设置", R.Settings) { close(); go(Page.Devices) }
-            }
+            HorizontalDivider(Modifier.padding(horizontal = 14.dp,vertical = 6.dp), color = colors.outlineVariant)
+            if (windows) Menu("声音设置…", Mirror.OpenInNew) { close(); openWindowsSettings(WindowsSettings.Sound) }
+            if (full) Menu("背景与画质", R.Palette) { close(); openGraphics() }
+            Menu("播放设备设置", R.Settings) { close(); go(Page.Devices) }
         }
     }
 }
@@ -235,41 +244,29 @@ internal fun Session.DevicePicker(hit: Int = 34, named: Boolean = false) {
             }
         } else Glyph(R.Speaker, "播放设备 · " + audioRoute.mode.title, active = audioRoute.mode.exclusive,
             size = 18, hit = hit, onClick = click)
-        if (show && devices != null) OutputPanel(devices,{ show = false },settings = true)
+        if (show && devices != null) OutputPanel(devices) { show = false }
     }
 }
 
 @Composable
 internal fun Session.DevicesPanel(short: Boolean) {
-    val id by player.endpoint.collectAsState()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (!full && !short) PreferenceHeading("播放设备")
         OutputModes(short)
         Panel {
-            Title("音频输出", size = 15)
+            var version by remember { mutableIntStateOf(0) }
+            Bar {
+                Title("音频输出", Modifier.weight(1f), size = 15)
+                if (windows) Glyph(R.Refresh, "刷新设备列表") { version++ }
+            }
             if (windows) {
-                var version by remember { mutableIntStateOf(0) }
-                val devices = outputs(version)
-                val selected = devices.entries.find { if (id == null) it.system else it.id == id }
-                var choose by remember { mutableStateOf(false) }
-                Bar {
-                    Line(if (id == null) "跟随系统" else "固定设备", Modifier.weight(1f))
-                    Glyph(R.Refresh, "刷新设备列表") { version++ }
-                    Box {
-                        Pill("选择输出", R.ExpandMore) { choose = true }
-                        if (choose) OutputPanel(devices,{ choose = false },settings = false)
-                    }
-                }
-                val problem = devices.issue ?: if (selected != null) null
-                    else if (id == null) "系统默认设备不可用" else "指定设备已断开，请重新连接或切换输出"
-                Text(problem ?: selected?.name.orEmpty(), color = if (selected == null && devices.issue == null)
-                    colors.error else colors.onSurface, fontSize = 13.sp, lineHeight = 18.sp)
+                OutputChoices(outputs(version))
                 Text("固定设备断开时暂停播放，避免声音从其他设备传出。",
                     color = colors.onSurfaceVariant, fontSize = 12.sp, lineHeight = 17.sp)
                 Pill("打开系统声音设置", Mirror.OpenInNew) { openWindowsSettings(WindowsSettings.Sound) }
             } else Text("开发环境使用 Java Sound 默认设备。Windows 支持选择 WASAPI 输出。",
                 color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp)
         }
-        Panel { PlayerGraphics() }
+        if (!short) PreferenceLink(Page.Appearance, R.Palette, "背景与画质")
     }
 }

@@ -47,6 +47,7 @@ internal fun Session.StorageLocations(snapshot: StorageSnapshot?, enabled: Boole
             if (snapshot?.locations?.any { (area,entry) -> area in cacheAreas && entry.preferred != entry.default } == true)
                 Pill("恢复缓存默认位置", enabled = editable) { save(cacheAreas,null) }
         }
+        if (snapshot?.locations?.values?.any { it.pending } == true) ExitToApply()
         for ((area,name) in areaNames) {
             val location = snapshot?.locations?.get(area) ?: continue
             HorizontalDivider(color = colors.outlineVariant)
@@ -64,7 +65,7 @@ internal fun Session.StorageLocations(snapshot: StorageSnapshot?, enabled: Boole
 }
 
 @Composable
-private fun LocationRow(
+private fun Session.LocationRow(
     name: String, location: StorageLocation, enabled: Boolean, change: () -> Unit, restore: () -> Unit, undo: () -> Unit,
 ) {
     val custom = location.path != location.default
@@ -83,10 +84,31 @@ private fun LocationRow(
         }
     }
     PreferenceActions {
-        location.available?.let { Caption("当前磁盘可用 ${storageSize(it)}") }
+        OpenDirectory(location.path.toString())
+        location.available?.let { Caption("当前生效磁盘可用 ${storageSize(it)}") }
         if (location.pending) Pill("撤销更改",enabled = enabled, onClick = undo)
         if (location.preferred != location.default && (!location.pending || custom))
             Pill("恢复默认",enabled = enabled, onClick = restore)
+    }
+}
+
+@Composable
+internal fun Session.ExitToApply() {
+    Pill("完全退出 Coda", R.PowerSettingsNew, enabled = busy == 0) {
+        ask("完全退出 Coda？", "播放和运行中的任务会停止。下次打开时应用更改。", "退出") { app.quit() }
+    }
+}
+
+@Composable
+internal fun Session.OpenDirectory(path: String) {
+    Pill("打开目录", R.FolderOpen) {
+        work {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val folder = java.io.File(path)
+                check(folder.isDirectory) { "目录尚未创建或当前不可用" }
+                java.awt.Desktop.getDesktop().open(folder)
+            }
+        }
     }
 }
 
@@ -102,5 +124,6 @@ private fun Session.ExportLocation(enabled: Boolean) {
         Pill("更改",enabled = enabled) { choose("下载位置",directory = true) { save(it.first()) } }
     }
     SelectionContainer { PreferenceNote(path.ifBlank { default }) }
+    OpenDirectory(path.ifBlank { default })
     PreferenceNote("仅用于允许导出的歌曲，立即对新任务生效。仅限本机播放的音乐仍保存在离线目录。")
 }

@@ -13,8 +13,9 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.ui.draganddrop.*
-import java.io.File
-import java.net.URI
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,7 +23,6 @@ import androidx.compose.ui.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.unit.*
 import coda.Desktop
-import coda.plugins.pluginFile
 import coda.core.*
 import coda.system.watchTitleBar
 import java.awt.Window
@@ -31,9 +31,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 
 @Composable
-internal fun CodaApp(app: Desktop, window: Window) {
+internal fun CodaApp(app: Desktop, window: Window, showMain: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val session = remember(app, window) { Session(app, window, scope) }
+    val session = remember(app, window) { Session(app, window, scope, showMain) }
     LaunchedEffect(session) {
         session.online.state.collect {
             session.retainPlatform(it)
@@ -125,11 +125,11 @@ private fun SessionWindow(s: Session, app: Desktop, window: Window) {
     val dark = when (s.theme) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
     CodaTheme(dark, s) {
         if (!s.terms || !s.onboarded) {
-            Box(Modifier.fillMaxSize().focusInput()) {
+            ScaledWindow(s.displayScale, Modifier.focusInput()) {
                 s.Onboarding()
                 s.CodaMessages(Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
+                PluginReviewHost(s.importDefaults)
             }
-            PluginReviewHost(s.importDefaults)
             return@CodaTheme
         }
         if (!s.highContrast) DisposableEffect(s, window) {
@@ -143,17 +143,33 @@ private fun SessionWindow(s: Session, app: Desktop, window: Window) {
                 s.clearScanNotice()
                 if (!s.full && s.route.page != Page.Search && !s.showingFlow) keyboard.requestFocus()
             }
+            var dropHint by remember { mutableStateOf<String?>(null) }
             val drop = remember(s) {
                 object : DragAndDropTarget {
-                    override fun onDrop(event: DragAndDropEvent): Boolean {
-                        val files = event.dragData() as? DragData.FilesList ?: return false
-                        val paths = files.readFiles().mapNotNull { path ->
-                            runCatching { File(URI(path)).absolutePath }.getOrNull()
+                    override fun onEntered(event: DragAndDropEvent) {
+                        dropHint = when {
+                            !s.canDrop() -> "请先关闭当前菜单或对话框"
+                            event.dragData() !is DragData.FilesList -> "请拖入本地音频、文件夹或插件文件"
+                            else -> "松开导入本地音乐或文件夹，插件将先进入审核"
                         }
-                        if (paths.isEmpty() || s.prompt != null || ModalGate.active || s.commands.menu.open) return false
-                        val (plugins, tracks) = paths.partition(::pluginFile)
-                        if (tracks.isNotEmpty()) s.scan(tracks)
-                        if (plugins.isNotEmpty()) s.importPlugins(plugins)
+                    }
+                    override fun onExited(event: DragAndDropEvent) { dropHint = null }
+                    override fun onEnded(event: DragAndDropEvent) { dropHint = null }
+                    override fun onDrop(event: DragAndDropEvent): Boolean {
+                        dropHint = null
+                        if (!s.canDrop()) return false
+                        val files = event.dragData() as? DragData.FilesList ?: return false
+                        // The native transferable is valid only during the drop callback.
+                        val paths = runCatching { files.readFiles().toList() }.getOrNull()
+                        if (paths.isNullOrEmpty()) {
+                            s.notify("无法读取拖入的文件，请从本地目录重新选择")
+                            return false
+                        }
+                        s.scope.launch {
+                            val batch = withContext(Dispatchers.IO) { droppedFiles(paths) }
+                            if (!s.canDrop()) s.notify("请关闭当前菜单或对话框后重新拖入")
+                            else s.acceptDrop(batch)
+                        }
                         return true
                     }
                 }
@@ -161,7 +177,9 @@ private fun SessionWindow(s: Session, app: Desktop, window: Window) {
             // The outer layer includes the player and its chrome. Dialogs and popups
             // render in separate Compose layers and must not sample themselves.
             val backdrop = Modifier.glassSource(LocalPanelGlass.current, colors.background)
-            ScaledWindow(s.displayScale, Modifier.focusInput().dragAndDropTarget({ it.dragData() is DragData.FilesList }, drop)
+            ScaledWindow(s.displayScale, Modifier.focusInput()
+                .onPointerEvent(PointerEventType.Press, PointerEventPass.Initial) { s.commands.menu.pointerPressed() }
+                .dragAndDropTarget({ true }, drop)
                 .focusRequester(keyboard).focusable()) { client ->
                 Box(Modifier.fillMaxSize().then(backdrop)) {
                     s.BrowserAndPlayer(client)
@@ -176,6 +194,14 @@ private fun SessionWindow(s: Session, app: Desktop, window: Window) {
                 CodaTheme(s.full || dark, s) {
                     s.CodaMessages(Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
                     s.DesktopMenus()
+                    dropHint?.let { hint ->
+                        Box(Modifier.fillMaxSize().background(colors.surface.copy(.64f))
+                            .padding(12.dp).border(2.dp, colors.primary, round), Alignment.Center) {
+                            Surface(shape = round, color = colors.primaryContainer) {
+                                Text(hint, Modifier.padding(20.dp), color = colors.onPrimaryContainer)
+                            }
+                        }
+                    }
                 }
                 s.PlayerSheets()
                 s.favoriteSong?.let { song ->
@@ -187,6 +213,8 @@ private fun SessionWindow(s: Session, app: Desktop, window: Window) {
                 s.LocalEditor()
                 s.AccessGuidance()
                 s.prompt?.let { key(it) { s.Confirm(it) } }
+                UpdateChecks(app.updates) { s.go(Page.Update) }
+                PluginReviewHost(s.importDefaults)
             }
         }
         // Independent windows have their own coordinate spaces and lifecycle.
@@ -196,8 +224,6 @@ private fun SessionWindow(s: Session, app: Desktop, window: Window) {
             if (s.overlay) s.LyricsWindow()
             if (s.mini) s.MiniPlayer()
         }
-        UpdateChecks(app.updates)
-        PluginReviewHost(s.importDefaults)
     }
 }
 
@@ -319,7 +345,7 @@ private fun Session.Shell(chrome: WindowChrome) {
                 data.error?.let { Line(it, Modifier.padding(horizontal = 28.dp), 13, colors.error) }
                 val warning = data.scanWarning
                 var dismissed by remember(warning) { mutableStateOf(false) }
-                if (route.page == Page.Library && !data.scanning) {
+                if ((route.page == Page.Library || route.page == Page.LocalSettings) && !data.scanning) {
                     if (warning == null) scanResult?.let { result -> ScanResults(result) }
                     else if (!dismissed) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically) {

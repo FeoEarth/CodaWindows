@@ -50,11 +50,13 @@ internal fun Session.SyncPanel() {
                     DriveState.ACTIVE -> {
                         PreferenceNote("已连接。请输入 iCloud Drive 中已有的父目录路径。同步会在其中查找或创建 Coda 文件夹。")
                         Field(folder,"iCloud 目录",Modifier.fillMaxWidth()) { folder = it }
-                        Pill("立即同步",strong = true,enabled = busy == 0) {
-                            val candidate = folder.trim()
+                        val candidate = folder.trim()
+                        val valid = coda.cloud.validDrivePath(candidate)
+                        if (!valid) Text("请使用 / 或 /Documents，不要使用盘符、反斜杠或空目录名。", color = colors.error)
+                        else PreferenceNote("根目录填 /，已有子目录可填 /Documents。")
+                        Pill("立即同步",strong = true,enabled = busy == 0 && valid) {
                             ask("使用 iCloud 同步？","目录 $candidate。同步域沿用同步设置，首次连接将先读取已有内容。","同步") {
                                 work {
-                                    require(candidate.isNotEmpty() && candidate.length < 2048)
                                     val identity = drive.identity
                                     app.library.connectDrive({ drive.storage(candidate) },{ drive.identity == identity }) {
                                         prefs.put("driveRoot",candidate)

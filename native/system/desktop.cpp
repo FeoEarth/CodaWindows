@@ -3,6 +3,9 @@
 #include <dxgi.h>
 #include <GL/gl.h>
 #include <roapi.h>
+#include <shcore.h>
+#include <shlwapi.h>
+#include <shobjidl.h>
 #include <string_view>
 #include <winstring.h>
 #include <windows.media.h>
@@ -48,6 +51,7 @@ __CRT_UUID_DECL(Controls2,0xea98d2f6,0x7f3c,0x4af2,0xa5,0x86,0x72,0x88,0x98,0x08
 struct ThumbnailFactory : IInspectable {
     virtual HRESULT CreateFromFile(IInspectable*, S::IRandomAccessStreamReference**) = 0;
     virtual HRESULT CreateFromUri(F::IUriRuntimeClass*, S::IRandomAccessStreamReference**) = 0;
+    virtual HRESULT CreateFromStream(S::IRandomAccessStream*, S::IRandomAccessStreamReference**) = 0;
 };
 __CRT_UUID_DECL(ThumbnailFactory,0x857309dc,0x3fbf,0x4e7d,0x98,0x6f,0xef,0x3b,0x1a,0x07,0xa9,0x64)
 
@@ -57,19 +61,71 @@ struct StringHandle {
     ~StringHandle() { WindowsDeleteString(s); }
     operator HSTRING() const { return s; }
 };
-static void artwork(M::ISystemMediaTransportControlsDisplayUpdater* updater, const Text& uri) {
-    if (uri.empty()) return;
-    ComPtr<F::IUriRuntimeClassFactory> uris;
-    ComPtr<F::IUriRuntimeClass> src;
-    ComPtr<ThumbnailFactory> images;
-    S::IRandomAccessStreamReference *image = nullptr;
-    if (SUCCEEDED(RoGetActivationFactory(StringHandle(L"Windows.Foundation.Uri"), IID_PPV_ARGS(&uris))) &&
-        SUCCEEDED(uris->CreateUri(StringHandle(uri), &src)) &&
-        SUCCEEDED(RoGetActivationFactory(StringHandle(L"Windows.Storage.Streams.RandomAccessStreamReference"), IID_PPV_ARGS(&images))) &&
-        SUCCEEDED(images->CreateFromUri(src.Get(), &image)) && image) {
-        updater->put_Thumbnail(image);
-        reinterpret_cast<IUnknown*>(image)->Release();
+
+// The portable build has no Start menu registration. Give the shell a
+// display name for this sign-in only, without persisting an executable path
+// or replacing a registration supplied by an installer.
+static constexpr wchar_t appId[] = L"FeoEarth.Coda";
+static void mediaIdentity() {
+    // Only our leaf may be volatile. Other applications must be able to
+    // create persistent registrations under the shared parent.
+    HKEY parent;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\AppUserModelId", 0, nullptr,
+                        REG_OPTION_NON_VOLATILE, KEY_CREATE_SUB_KEY, nullptr, &parent, nullptr) == ERROR_SUCCESS) {
+        HKEY entry;
+        DWORD created;
+        if (RegCreateKeyExW(parent, appId, 0, nullptr, REG_OPTION_VOLATILE, KEY_SET_VALUE,
+                            nullptr, &entry, &created) == ERROR_SUCCESS) {
+            if (created == REG_CREATED_NEW_KEY) {
+                constexpr wchar_t name[] = L"Coda";
+                RegSetValueExW(entry, L"DisplayName", 0, REG_SZ, reinterpret_cast<const BYTE*>(name), sizeof(name));
+            }
+            RegCloseKey(entry);
+        }
+        RegCloseKey(parent);
     }
+    SetCurrentProcessExplicitAppUserModelID(appId);
+}
+
+// Snapshot on the calling IO thread, before enqueueing. A cache eviction
+// must not invalidate a thumbnail that a different process opens later.
+static std::string readCover(const Text& path) {
+    if (path.size() < 4 || path[1] != L':' || (path[2] != L'\\' && path[2] != L'/') ||
+        path.find(L':', 2) != Text::npos) return {};
+    const wchar_t root[] = {path[0], L':', L'\\', 0};
+    const auto drive = GetDriveTypeW(root);
+    if (drive != DRIVE_FIXED && drive != DRIVE_REMOVABLE && drive != DRIVE_RAMDISK) return {};
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return {};
+    std::unique_ptr<void, decltype(&CloseHandle)> close(file, CloseHandle);
+    LARGE_INTEGER size;
+    if (GetFileType(file) != FILE_TYPE_DISK || !GetFileSizeEx(file, &size) ||
+        size.QuadPart < 4 || size.QuadPart > 8 * 1024 * 1024) return {};
+    std::string bytes(static_cast<size_t>(size.QuadPart), '\0');
+    DWORD count = 0;
+    if (!ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr) ||
+        count != bytes.size()) return {};
+    if (bytes.starts_with("\xff\xd8\xff") || bytes.starts_with("\x89PNG\r\n\x1a\n") ||
+        (bytes.starts_with("RIFF") && bytes.size() >= 12 && bytes.compare(8, 4, "WEBP") == 0)) return bytes;
+    return {};
+}
+
+static ComPtr<IInspectable> thumbnail(const std::string& bytes) {
+    if (bytes.empty()) return {};
+    ComPtr<IStream> memory;
+    memory.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(bytes.data()), static_cast<UINT>(bytes.size())));
+    ComPtr<S::IRandomAccessStream> stream;
+    ComPtr<ThumbnailFactory> factory;
+    S::IRandomAccessStreamReference* image = nullptr;
+    if (!memory || FAILED(CreateRandomAccessStreamOverStream(memory.Get(), BSOS_DEFAULT, IID_PPV_ARGS(&stream))) ||
+        FAILED(RoGetActivationFactory(StringHandle(L"Windows.Storage.Streams.RandomAccessStreamReference"),
+                                      IID_PPV_ARGS(&factory))) ||
+        FAILED(factory->CreateFromStream(stream.Get(), &image))) return {};
+    // MinGW forward-declares IRandomAccessStreamReference without its base.
+    ComPtr<IInspectable> result;
+    result.Attach(reinterpret_cast<IInspectable*>(image));
+    return result;
 }
 
 struct Desktop : Mailbox {
@@ -79,8 +135,10 @@ struct Desktop : Mailbox {
     ComPtr<Controls2> advanced;
     ComPtr<Timeline> timeline;
     EventRegistrationToken buttons{}, seek{};
-    Command last;
-    bool buttonsRegistered = false, seekRegistered = false, keysEnabled = false, mediaUpdated = false;
+    bool hasTrack = false, playing = false;
+    ID position = 0, duration = 0;
+    bool buttonsRegistered = false, seekRegistered = false, mediaUpdated = false;
+    unsigned registeredKeys = 0;
     void disconnect() {
         if (seekRegistered) advanced->remove_PlaybackPositionChangeRequested(seek);
         if (buttonsRegistered) controls->remove_ButtonPressed(buttons);
@@ -127,29 +185,34 @@ struct Desktop : Mailbox {
     }
     void update(const Command& c) {
         if (!controls) return;
-        const bool hadTrack = !last.a.empty();
-        const bool hasTrack = !c.a.empty();
-        const bool wasPlaying = last.z != 0;
+        const bool hadTrack = hasTrack;
         const bool isPlaying = c.z != 0;
-        if (!mediaUpdated || c.a != last.a || c.b != last.b || c.c != last.c || c.d != last.d) {
+        if (c.op == L"media") {
+            hasTrack = !c.a.empty();
             ComPtr<M::ISystemMediaTransportControlsDisplayUpdater> updater;
             ComPtr<M::IMusicDisplayProperties> music;
             if (SUCCEEDED(controls->get_DisplayUpdater(&updater))) {
                 updater->ClearAll();
                 updater->put_Type(M::MediaPlaybackType_Music);
+                updater->put_AppMediaId(StringHandle(appId));
                 if (SUCCEEDED(updater->get_MusicProperties(&music))) {
                     music->put_Title(StringHandle(c.a));
                     music->put_Artist(StringHandle(c.b));
                     ComPtr<M::IMusicDisplayProperties2> album;
                     if (SUCCEEDED(music.As(&album))) album->put_AlbumTitle(StringHandle(c.c));
                 }
-                artwork(updater.Get(), c.d);
-                updater->Update();
+                auto image = thumbnail(c.bytes);
+                updater->put_Thumbnail(reinterpret_cast<S::IRandomAccessStreamReference*>(image.Get()));
+                if (FAILED(updater->Update()) && image) {
+                    // An unsupported image must not suppress the track text.
+                    updater->put_Thumbnail(nullptr);
+                    updater->Update();
+                }
             }
         }
-        const bool timelineChanged = !mediaUpdated || c.x != last.x || c.y != last.y;
+        const bool timelineChanged = !mediaUpdated || c.x != position || c.y != duration;
         if (!mediaUpdated || hasTrack != hadTrack) controls->put_IsEnabled(hasTrack);
-        if (!mediaUpdated || hasTrack != hadTrack || (hasTrack && isPlaying != wasPlaying)) {
+        if (!mediaUpdated || hasTrack != hadTrack || (hasTrack && isPlaying != playing)) {
             controls->put_PlaybackStatus(!hasTrack ? M::MediaPlaybackStatus_Closed :
                 isPlaying ? M::MediaPlaybackStatus_Playing : M::MediaPlaybackStatus_Paused);
         }
@@ -162,21 +225,22 @@ struct Desktop : Mailbox {
             advanced->UpdateTimelineProperties(timeline.Get());
         }
         mediaUpdated = true;
-        last = c;
+        playing = isPlaying;
+        position = c.x;
+        duration = c.y;
     }
     ~Desktop() { disconnect(); }
 };
 
-static bool hotkeys(HWND h, bool enable) {
-    UINT keys[] = {VK_SPACE, VK_LEFT, VK_RIGHT};
-    for (int i=0;i<3;i++) UnregisterHotKey(h,i+1);
-    if (enable) for (int i=0;i<3;i++) {
-        if (!RegisterHotKey(h,i+1,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,keys[i])) {
-            hotkeys(h,false);
-            return false;
-        }
+static unsigned hotkeys(HWND h, bool enable) {
+    const UINT keys[] = {VK_SPACE, VK_LEFT, VK_RIGHT};
+    unsigned registered = 0;
+    for (int i=0;i<3;i++) {
+        UnregisterHotKey(h,i+1);
+        if (enable && RegisterHotKey(h,i+1,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,keys[i]))
+            registered |= (1u << i);
     }
-    return true;
+    return registered;
 }
 static LRESULT CALLBACK systemProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_NCCREATE)
@@ -205,18 +269,17 @@ static LRESULT CALLBACK systemProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
             }
             if (c.op == L"tooltip") d->tray.tooltip(c.a);
             if (c.op == L"notify") d->tray.notify(c.a, c.b);
-            if (c.op == L"media") d->update(c);
+            if (c.op == L"media" || c.op == L"timeline") d->update(c);
             if (c.op == L"action") d->event(L"command",c.a.c_str());
             if (c.op == L"keys") {
-                bool ok = hotkeys(h,c.x!=0);
-                d->keysEnabled = ok && c.x!=0;
-                d->event(L"keys",ok ? L"1" : L"0");
+                d->registeredKeys = hotkeys(h,c.x!=0);
+                d->event(L"keys", c.x ? std::to_wstring(d->registeredKeys).c_str() : L"off");
             }
         }
         return 0;
     }
     case WM_HOTKEY:
-        if (d->keysEnabled && w >= 1 && w <= 3) d->event(L"command",w == 1 ? L"toggle" : w == 2 ? L"previous" : L"next");
+        if (w >= 1 && w <= 3 && (d->registeredKeys & (1u << (w-1)))) d->event(L"command",w == 1 ? L"toggle" : w == 2 ? L"previous" : L"next");
         return 0;
     case WM_POWERBROADCAST:
         if (w == PBT_APMSUSPEND) d->event(L"command", L"suspend");
@@ -229,9 +292,16 @@ static LRESULT CALLBACK systemProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
 }
 
 EXPORT int codaPost(ID id, LPCWSTR op, LPCWSTR a, LPCWSTR b, LPCWSTR c, LPCWSTR d, ID x, ID y, ID z) {
-    return Mailbox::post(id,{op,a,b,c,d,x,y,z});
+    Command cmd{op,a,b,c,d,x,y,z};
+    if (cmd.op == L"media" && !cmd.a.empty() && !cmd.d.empty()) {
+        try { cmd.bytes = readCover(cmd.d); } catch (const std::bad_alloc&) {}
+        cmd.d.clear();
+    }
+    return Mailbox::post(id, std::move(cmd));
 }
 EXPORT void codaDesktop(ID id, Event event) {
+    // Set the ID on the process that owns the SMTC window (CodaVM.exe).
+    mediaIdentity();
     auto initialized = RoInitialize(RO_INIT_SINGLETHREADED);
     {
         Desktop desktop(id,event);

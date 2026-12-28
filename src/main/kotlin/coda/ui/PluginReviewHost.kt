@@ -45,7 +45,7 @@ internal fun PluginReviewHost(defaults: Set<ImportDefault>) {
             is PluginIndexReview -> ReviewIndex(request)
             is LxReview -> ReviewLx(request, defaults)
             is LxBatchReview -> ReviewLxBatch(request, defaults)
-            is LxAddressReview -> ReviewLxAddress(request)
+            is AddressReview -> ReviewAddress(request)
             is ServiceReview -> ReviewService(request)
             is HttpImportReview -> ReviewDialog(request, "通过明文 HTTP 读取？", R.Warning,
                 if (request.count > 1) "允许本次 ${request.count} 条" else "仅本次读取",
@@ -226,6 +226,7 @@ private fun ReviewService(request:ServiceReview) {
         request.accept(ServiceChoice(anonymous,accounts,clear,secret))
     },error=if (clear) "" else problem,height=620,enabled=problem.isEmpty() || clear) {
         ReviewWarning("服务将收到签名所需的请求信息。授权账号时可能包含该账号的 Cookie，请核实服务地址。")
+        if (noAccess) ReviewText("只保存配置不会授权签名。需要使用时，请确认服务可信并选择游客或当前账号。")
         ReviewGroup("实际服务地址") { ReviewText(request.address,true) }
         ReviewGroup("授权范围") {
             if (!request.canGrant) ReviewText("请先启用来源并检查插件网络权限。这里仍可撤销授权。")
@@ -268,6 +269,10 @@ private fun ReviewService(request:ServiceReview) {
                 }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text(if (request.hasToken) "更换令牌（留空保留）" else "自定义令牌（可选）") },
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                if (problem.isNotEmpty()) Pill("放弃本次输入") {
+                    replacement = ""
+                    problem = ""
+                }
                 if (replacement.isNotBlank()) ReviewText("将优先使用自定义令牌，失败后不会自动切换。")
             }
         }

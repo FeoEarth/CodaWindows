@@ -102,8 +102,9 @@ internal fun CodaDialog(title: String, onDismiss: () -> Unit, accept: String, on
 }
 
 // MainWindow.ToastOverlay and ToastCenter. No pointer target over the top bar.
-internal class Notice(val message: String) {
-    val durationMs = 3000L + 1500L * (message.lineSequence().count { it.isNotBlank() } - 1).coerceIn(0,4)
+internal class Notice(val message: String, val scan: ScanResult? = null) {
+    val durationMs = (if (scan?.playKey == null) 3000L else 6000L) +
+        1500L * (message.lineSequence().count { it.isNotBlank() } - 1).coerceIn(0, 4)
 }
 
 @Composable
@@ -120,8 +121,11 @@ internal fun Session.CodaMessages(modifier: Modifier = Modifier) {
                 .shadow(6.dp,shape).background(if (LocalGlassTier.current != GlassTier.Off) colors.surface.copy(.96f) else colors.surface)
                 .border(1.dp, colors.outlineVariant.copy(.75f), shape)
                 .semantics { liveRegion = LiveRegionMode.Polite }.padding(17.dp,10.dp)) {
-                Text(current.message,style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 12.5.sp,fontWeight = FontWeight.Medium,color = colors.onSurface)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(current.message, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium,
+                        fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = colors.onSurface)
+                    current.scan?.takeIf { it === scanResult }?.let { PlayScanResult(it) }
+                }
             }
         }
     }
@@ -165,12 +169,13 @@ internal fun PanelClose(dismiss: () -> Unit, label: String = "关闭") {
 internal fun CodaAlert(title: String, message: String, dismiss: () -> Unit, confirm: String,
                        submit: () -> Unit, valid: Boolean, single: Boolean, destructive: Boolean,
                        input: (@Composable () -> Unit)? = null) {
-    CodaSheet(dismiss, if (input == null) 316.dp else 344.dp, Dp.Unspecified) {
+    val document = single && input == null && message.length > 500
+    CodaSheet(dismiss, if (document) 680.dp else if (input == null) 316.dp else 344.dp, Dp.Unspecified) {
         val scroll = rememberScrollState()
         val cancel = remember { FocusRequester() }
         // With no editor the initially focused action must be safe for credentials and deletes.
         if (input == null) LaunchedEffect(Unit) { cancel.requestFocus() }
-        Box(Modifier.fillMaxWidth().weight(1f,fill = false).heightIn(max = 350.dp)) {
+        Box(Modifier.fillMaxWidth().weight(1f,fill = false).heightIn(max = if (document) 580.dp else 350.dp)) {
             Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(22.dp,22.dp,22.dp,0.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Image(appIconPainter(),null,Modifier.size(60.dp).shadow(5.dp,RoundedCornerShape(14.dp)))
@@ -179,7 +184,9 @@ internal fun CodaAlert(title: String, message: String, dismiss: () -> Unit, conf
                     textAlign = TextAlign.Center)
                 if (message.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
-                    Text(message,style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                    if (document) androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(message, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    } else Text(message,style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
                         textAlign = if (message.length > 80 || message.contains('\n')) TextAlign.Start else TextAlign.Center)
                 }
             }

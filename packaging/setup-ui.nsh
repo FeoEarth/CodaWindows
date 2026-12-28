@@ -15,6 +15,8 @@ SetFont "Segoe UI" 9
 !define MUI_UNICON "${ICONFILE}"
 
 Var desktopChoice
+Var pathPreview
+Var finalPath
 Var desktopBox
 Var pageIcon
 Var pageTitle
@@ -143,16 +145,36 @@ Function chooseParent
   ${NSD_SetText} $pathEdit "$0"
 FunctionEnd
 
+Function updatePreview
+  ${NSD_GetText} $pathEdit $parentDir
+  StrCpy $0 $parentDir 1 -1
+  ${If} $0 == "\"
+    StrCpy $0 $parentDir -1
+    StrCpy $finalPath "$0\Coda"
+  ${Else}
+    StrCpy $finalPath "$parentDir\Coda"
+  ${EndIf}
+  ${NSD_SetText} $pathPreview "$finalPath"
+  ; Keep the leaf visible for long paths. The full path can be selected and copied.
+  SendMessage $pathPreview ${EM_SETSEL} 0x7FFFFFFF 0x7FFFFFFF
+  SendMessage $pathPreview ${EM_SCROLLCARET} 0 0
+FunctionEnd
+
+Function pathChanged
+  Pop $0
+  Call updatePreview
+FunctionEnd
+
 Function summaryLeave
   ${If} $existing != 1
-    ${NSD_GetText} $pathEdit $parentDir
-    StrCpy $0 $parentDir 1 -1
-    ${If} $0 == "\"
-      StrCpy $0 $parentDir -1
-      StrCpy $INSTDIR "$0\Coda"
-    ${Else}
-      StrCpy $INSTDIR "$parentDir\Coda"
+    Call updatePreview
+    StrCpy $0 $finalPath "" -10
+    ${If} $0 == "\Coda\Coda"
+      MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "最终目录中有两层 Coda。继续安装到以下目录？$\r$\n$finalPath" IDYES confirmed
+      Abort
+confirmed:
     ${EndIf}
+    StrCpy $INSTDIR "$finalPath"
     Call prepareLocation
     IfErrors 0 +2
     Abort
@@ -164,23 +186,31 @@ Function summary
   !insertmacro label 58 23 33343A "$explanation"
   ${If} $restorePrevious == 1
     !insertmacro label 86 12 666770 "恢复位置   ·   仅当前用户"
-  ${Else}
+  ${ElseIf} $existing == 1
     !insertmacro label 86 12 666770 "安装位置   ·   仅当前用户   ·   约 ${APP_MIB} MiB"
+  ${Else}
+    !insertmacro label 82 12 666770 "选择父目录   ·   仅当前用户   ·   约 ${APP_MIB} MiB"
   ${EndIf}
   ${If} $existing == 1
     !insertmacro label 101 27 212126 "$INSTDIR"
   ${Else}
-    ${NSD_CreateDirRequest} 21u 101u 190u 17u "$parentDir"
+    ${NSD_CreateDirRequest} 21u 95u 224u 17u "$parentDir"
     Pop $pathEdit
     SendMessage $pathEdit ${WM_SETFONT} $bodyFont 0
-    ${NSD_CreateLabel} 213u 104u 37u 14u "\Coda"
-    Pop $0
-    SendMessage $0 ${WM_SETFONT} $bodyFont 0
-    SetCtlColors $0 "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
-    ${NSD_CreateButton} 252u 100u 58u 19u "浏览(&B)…"
+    ${NSD_CreateButton} 252u 94u 58u 19u "浏览(&B)…"
     Pop $0
     SendMessage $0 ${WM_SETFONT} $bodyFont 0
     ${NSD_OnClick} $0 chooseParent
+    ${NSD_CreateLabel} 21u 115u 44u 13u "最终目录"
+    Pop $0
+    SendMessage $0 ${WM_SETFONT} $bodyFont 0
+    SetCtlColors $0 "666770" "${MUI_BGCOLOR}"
+    nsDialogs::CreateControl EDIT ${DEFAULT_STYLES}|${WS_TABSTOP}|${ES_READONLY}|${ES_AUTOHSCROLL} 0 66u 115u 244u 13u ""
+    Pop $pathPreview
+    SendMessage $pathPreview ${WM_SETFONT} $bodyFont 0
+    SetCtlColors $pathPreview "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
+    ${NSD_OnChange} $pathEdit pathChanged
+    Call updatePreview
   ${EndIf}
   ${If} $linkState == "other"
     !insertmacro label 132 18 60616A "桌面已有同名快捷方式，将予以保留。"
@@ -217,11 +247,24 @@ FunctionEnd
 
 Function complete
   IfAbort cancelled
-  StrCpy $headline "Coda 已就绪"
+  ${If} $restorePrevious == 1
+    StrCpy $headline "已恢复上一个版本"
+  ${ElseIf} $existing != 1
+    StrCpy $headline "Coda 已就绪"
+  ${ElseIf} $currentVersion == $installedVersion
+    StrCpy $headline "已重新安装 Coda"
+  ${Else}
+    StrCpy $headline "Coda 已更新"
+  ${EndIf}
   StrCpy $subtitle "Windows x64    ·    $installedVersion"
   !insertmacro beginSheet
-  !insertmacro label 65 28 212126 "从开始菜单打开 Coda，或直接将音乐文件拖入窗口。"
-  !insertmacro label 96 28 60616A "在线音乐可在「设置 → 插件」中配置。网页登录需要 Microsoft Edge WebView2。"
+  ${If} $existing == 1
+    !insertmacro label 65 28 212126 "已保留音乐库、插件、登录信息和设置。"
+    !insertmacro label 96 28 60616A "$INSTDIR"
+  ${Else}
+    !insertmacro label 65 28 212126 "从开始菜单打开 Coda，或直接将音乐文件拖入窗口。"
+    !insertmacro label 96 28 60616A "在线音乐可在「设置 → 插件」中配置。网页登录需要 Microsoft Edge WebView2。"
+  ${EndIf}
   !insertmacro choice "现在打开 Coda(&R)"
   StrCpy $launchAfter 1
   ${NSD_Check} $desktopBox
@@ -250,6 +293,23 @@ Function un.summary
   !insertmacro showSheet "un."
 FunctionEnd
 
+Function un.checkData
+  System::Call 'kernel32::GetFileAttributesW(w "$LOCALAPPDATA\Coda")i.r0'
+  IntOp $0 $0 & 0x410
+FunctionEnd
+
+Function un.openData
+  Pop $0
+  Call un.checkData
+  StrCmp $0 16 0 unavailable
+  ClearErrors
+  ExecShell "open" "$LOCALAPPDATA\Coda"
+  IfErrors unavailable
+  Return
+unavailable:
+  MessageBox MB_ICONINFORMATION "无法打开保留的数据目录。请检查文件夹是否可用。"
+FunctionEnd
+
 Function un.complete
   IfAbort cancelled
   StrCpy $headline "已卸载 Coda"
@@ -257,7 +317,14 @@ Function un.complete
   !insertmacro beginSheet
   !insertmacro label 66 27 212126 "重新安装后可继续使用本机的音乐库和设置。"
   !insertmacro label 105 13 666770 "保留的应用数据"
-  !insertmacro label 122 34 212126 "$LOCALAPPDATA\Coda"
+  !insertmacro label 122 30 212126 "$LOCALAPPDATA\Coda"
+  Call un.checkData
+  ${If} $0 == 16
+    ${NSD_CreateButton} 21u 154u 146u 19u "打开保留的数据目录(&O)"
+    Pop $0
+    SendMessage $0 ${WM_SETFONT} $bodyFont 0
+    ${NSD_OnClick} $0 un.openData
+  ${EndIf}
   !insertmacro finishButton
   !insertmacro showSheet "un."
   Return

@@ -56,6 +56,7 @@ internal interface Desktop : ArtworkSource {
 
     var autoStart: Boolean
 
+    val registeredKeys: StateFlow<Int?>
     fun hotkeys(enabled: Boolean): Boolean
 
     fun webVersion(): String?

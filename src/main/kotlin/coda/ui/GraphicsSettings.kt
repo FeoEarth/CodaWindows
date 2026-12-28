@@ -205,6 +205,7 @@ internal fun Session.PlayerGraphics() {
         else -> ""
     }
     PreferenceNote(status + note)
+    if (options.initial != options.selected && System.getenv("SKIKO_RENDER_API") == null) ExitToApply()
     if (gpu) {
         Disclosure("高级图形选项", advanced) { advanced = !advanced }
         if (advanced) Bar {

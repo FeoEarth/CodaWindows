@@ -20,11 +20,13 @@ import javax.imageio.ImageIO
 /** A challenge belongs to one source, account selection and install revision. */
 internal class LoginChallenge(val owner: Triple<String,Long,String>, val operation: Long? = null) {
     @Volatile var qr: String? = null
-    @Volatile private var smsRecipient: Pair<String, String>? = null
+    @Volatile var receipt: SmsReceipt? = null
+        private set
     @Volatile var sending = false
 
-    fun matches(phone: String, country: String) = smsRecipient == (phone to country)
-    fun sent(phone: String, country: String) { smsRecipient = phone to country }
+    fun matches(phone: String, country: String) = receipt?.let { it.phone == phone && it.country == country } == true
+    fun sent(phone: String, country: String, until: Long = Long.MAX_VALUE) { receipt = SmsReceipt(phone, country, until) }
+    fun forgetRecipient() { receipt = null }
     fun requireRecipient(phone: String, country: String) {
         check(!sending && matches(phone, country)) { "号码或区号已更改，请重新获取验证码" }
     }
@@ -57,14 +59,19 @@ internal class SourceLogins(private val cleanup: suspend (String, LoginChallenge
     }
 
     private suspend fun replace(source: String, operation: Long?, owner: () -> Triple<String,Long,String>): LoginChallenge {
-        pending.remove(source)?.let { cleanup(source, it) }
+        pending.remove(source)?.let { it.forgetRecipient(); cleanup(source, it) }
         currentCoroutineContext().ensureActive()
         return LoginChallenge(owner(), operation).also { pending[source] = it }
     }
 
-    suspend fun cancel(source: String, challenge: LoginChallenge) = withContext(NonCancellable) {
+    suspend fun cancel(source: String, challenge: LoginChallenge, expiredAt: Long? = null) = withContext(NonCancellable) {
         lock(source).withLock {
-            if (pending.remove(source, challenge)) cleanup(source, challenge)
+            // Resend can reuse the same worker. An older timer must not close a newer session.
+            if (expiredAt != null && (challenge.sending || challenge.receipt?.until != expiredAt)) return@withLock
+            if (pending.remove(source, challenge)) {
+                challenge.forgetRecipient()
+                cleanup(source, challenge)
+            }
         }
     }
 
@@ -72,11 +79,13 @@ internal class SourceLogins(private val cleanup: suspend (String, LoginChallenge
         check(pending[source] === challenge) { "登录会话已失效" }
         saveAndClose()
         pending.remove(source, challenge)
+        challenge.forgetRecipient()
     }
 }
 
 internal class Accounts(
-    private val gate: Gateway, private val elapsedMs: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val gate: Gateway, private val scope: CoroutineScope? = null,
+    private val elapsedMs: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : SignIn {
     private val pending = SourceLogins(::cleanup)
     private val refreshAt = ConcurrentHashMap<String,Long>()
@@ -144,6 +153,12 @@ internal class Accounts(
         require(validSmsNumber(country, phone)) { "请检查号码与区号" }
         put("phone", phone); put("countryCode", country)
     }
+    override fun pendingSms(source: String): SmsReceipt? {
+        val current = pending[source] ?: return null
+        val receipt = current.receipt ?: return null
+        if (current.sending || elapsedMs() >= receipt.until) return null
+        return receipt.takeIf { runCatching { gate.snapshot(source) }.getOrNull() == current.owner }
+    }
     override fun smsRetrySeconds(source: String): Int {
         val until = smsUntil[source] ?: return 0
         return ((until - elapsedMs() + 999) / 1000).coerceIn(0, 3600).toInt()
@@ -161,7 +176,10 @@ internal class Accounts(
             checkActive(source, challenge)
             if (reply == false) throw PluginFailure("rejected", "平台未接受发码请求")
             cooldown(source, (reply as? JSONObject)?.optInt("resendSeconds"))
-            challenge.sent(phone, country)
+            val lifetime = maxOf(300_000L, smsRetrySeconds(source) * 1000L)
+            val until = elapsedMs() + lifetime
+            challenge.sent(phone, country, until)
+            scheduleExpiry(source, until, lifetime)
         } catch (e: Exception) {
             if (e is PluginFailure && e.loginRateLimited())
                 cooldown(source, (e.details as? JSONObject)?.optInt("retryAfter"))
@@ -169,9 +187,18 @@ internal class Accounts(
             throw e
         } finally { challenge.sending = false }
     }
+    // Keep only the deadline and source in the timer, never the recipient or login worker.
+    private fun scheduleExpiry(source: String, until: Long, lifetime: Long) {
+        scope?.launch {
+            delay(lifetime)
+            val current = pending[source] ?: return@launch
+            if (elapsedMs() >= until) pending.cancel(source, current, until)
+        }
+    }
     override suspend fun smsLogin(source: String, phone: String, country: String, code: String) {
         val challenge = pending[source] ?: error("请先获取验证码")
         checkActive(source, challenge)
+        check(pendingSms(source) != null) { "验证码会话已失效，请重新获取" }
         challenge.requireRecipient(phone, country)
         confirmed(source, challenge, gate.call(source,"smsLogin",sms(phone,country).put("code",code), login = true, operation = challenge.operation))
     }

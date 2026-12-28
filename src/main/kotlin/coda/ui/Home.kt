@@ -307,7 +307,10 @@ private fun Session.HomeFeed(data: CollectionState, short: Boolean) {
         if (none) item {
             val action = homeAction(services.sources, available)
             if (action == HomeAction.Participate) {
-                Caption("在左上角选择参与推荐的平台", size = 13)
+                Bar {
+                    Caption("选择参与推荐的平台", Modifier.weight(1f), size = 13)
+                    AccountSwitcher()
+                }
             }
             LocalGuide(data, action, services.platformStep(), short)
         }

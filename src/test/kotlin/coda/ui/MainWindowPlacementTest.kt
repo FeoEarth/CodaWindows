@@ -118,6 +118,17 @@ class MainWindowPlacementTest {
         assertEquals(fitted,fitDragged(Rectangle(-200,-100,780,600),left,screens,fitted))
     }
 
+    @Test fun snapRetainsHiddenBottomAndSideBordersButNotRealOverflow() {
+        val screen = Area("main",Rectangle(0,0,1920,1032))
+        val screens = listOf(screen)
+        for (x in listOf(-7,953)) {
+            val bounds = Rectangle(x,0,974,1039)
+            assertEquals(bounds,fitDragged(bounds,screen,screens,screen.rect))
+            assertEquals(screen.rect,fitDragged(Rectangle(x,0,974,1050),screen,screens,screen.rect))
+        }
+        assertEquals(screen.rect, fitDragged(Rectangle(50,0,974,1039),screen,screens,screen.rect))
+    }
+
     @Test fun oversizeProgrammaticResizeRespectsTinyWorkArea() {
         val screen = Area("server",Rectangle(0,0,512,360),2.0,2.0)
         for (bounds in listOf(Rectangle(0,0,522,370), Rectangle(0,0,512,370),

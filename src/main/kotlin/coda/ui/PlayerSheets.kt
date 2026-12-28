@@ -10,7 +10,10 @@ import coda.core.Playback
 
 internal enum class PlayerTool { Quality, LyricSearch, Devices, Graphics }
 internal data class PlayerSheet(val tool: PlayerTool, val item: String, val song: String) {
-    fun owns(state: Playback) = item == state.currentId && song == state.song?.key
+    fun owns(state: Playback) = when (tool) {
+        PlayerTool.Devices, PlayerTool.Graphics -> state.song != null
+        PlayerTool.Quality, PlayerTool.LyricSearch -> item == state.currentId && song == state.song?.key
+    }
 }
 
 // Keep the player and the underlying navigation stack mounted. A repeated song

@@ -74,6 +74,12 @@ internal fun downloadChoices(song: Song, options: List<Tier>) = options.filter {
     it.selection.provider == song.sourceId && it.selection.pin.isEmpty() && it.selection.quality.isNotBlank()
 }.distinctBy { it.selection }
 
+internal fun defaultDownloadChoice(choices: List<Tier>, preferred: String): Tier? {
+    val allowed = choices.filter { it.restriction.isNullOrBlank() }
+    val target = preferredTier(allowed.map { it.selection.quality }, preferred)
+    return allowed.firstOrNull { it.selection.quality == target }
+}
+
 @Composable
 private fun Session.DownloadSource(song: Song, dismiss: () -> Unit, select: (Selection) -> Unit) {
     var choices by remember { mutableStateOf(emptyList<Tier>()) }
@@ -97,9 +103,7 @@ private fun Session.DownloadSource(song: Song, dismiss: () -> Unit, select: (Sel
             revision = owner
             choices = downloadChoices(song, rows)
             val preferred = downloadPreference(prefs, player.quality?.metered == true)
-            val allowed = choices.filter { it.restriction.isNullOrBlank() }
-            val target = preferredTier(allowed.map { it.selection.quality },preferred)
-            selected = allowed.firstOrNull { it.selection.quality == target }
+            selected = defaultDownloadChoice(choices, preferred)
             if (choices.isEmpty()) {
                 help = online.state.value.missingAccess(song.sourceId,AccessIssue.Download)
                 error = help?.issue?.label ?: "此录音没有提供下载授权的音源。"
@@ -124,6 +128,10 @@ private fun Session.DownloadSource(song: Song, dismiss: () -> Unit, select: (Sel
                 Title(song.title, size = 16)
                 Caption(song.artist, size = 13)
             }
+        }
+        if (choices.isNotEmpty() && choices.none { it.restriction.isNullOrBlank() }) {
+            PreferenceNote("当前没有可下载的音质，请核对下方限制或改用其他来源。")
+            Pill("重新查询", R.Refresh) { attempt++ }
         }
         when {
             error.isNotBlank() -> {

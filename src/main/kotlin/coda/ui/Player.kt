@@ -26,6 +26,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.*
@@ -368,15 +369,21 @@ private fun Session.VolumeRow(p: Playback, trackHeight: Float = 4f, immersive: B
     }
     // Muting from the bar and unmuting in another window should restore the same value.
     Row(Modifier.fillMaxWidth().then(volumeWheel()), verticalAlignment = Alignment.CenterVertically) {
-        Glyph(if (p.volume == 0f) Mirror.VolumeOff else Mirror.VolumeDown, "切换静音", size = 17, hit = 28) {
-            if (p.volume > 0f) {
-                prefs.putFloat("ui.lastVolume", p.volume)
-                player.volume(0f)
-            } else player.volume(prefs.getFloat("ui.lastVolume", .75f).takeIf { it > 0 && it <= 1 } ?: .75f)
-        }
+        MuteButton(p)
         PlayerRail({ p.volume }, Modifier.weight(1f).height(28.dp), "音量", trackHeight, true, live = true,
             immersive = immersive, commit = player::volume)
         Glyph(Mirror.VolumeUp, "最大音量", size = 19, hit = 28) { player.volume(1f) }
+    }
+}
+
+@Composable
+private fun Session.MuteButton(p: Playback) {
+    Glyph(if (p.volume == 0f) Mirror.VolumeOff else Mirror.VolumeDown,
+        if (p.volume == 0f) "恢复音量" else "静音", size = 17, hit = 28) {
+        if (p.volume > 0f) {
+            prefs.putFloat("ui.lastVolume", p.volume)
+            player.volume(0f)
+        } else player.volume(prefs.getFloat("ui.lastVolume", .75f).takeIf { it > 0 && it <= 1 } ?: .75f)
     }
 }
 
@@ -397,12 +404,14 @@ private fun Session.Loudness(p: Playback, hit: Int = 32) {
         },
             "音量 ${(p.volume * 100).roundToInt()}%  " + commands.label(Command.Up) + " / " + commands.label(Command.Down),
             size = 18, hit = hit) { show = true }
-        if (show) CodaPopover(42.dp, { show = false },radius = 20.dp, navigateRows = false) {
+        if (show) CodaPopover(194.dp, { show = false },radius = 20.dp, navigateRows = false) {
             val focus = remember { FocusRequester() }
             LaunchedEffect(Unit) { focus.requestFocus() }
-            Box(Modifier.padding(horizontal = 10.dp, vertical = 12.dp).then(volumeWheel())) {
-                PlayerRail({ p.volume }, Modifier.size(22.dp,110.dp).focusRequester(focus),
-                    "音量", 5f, true, live = true, vertical = true, commit = player::volume)
+            Row(Modifier.fillMaxWidth().padding(8.dp).then(volumeWheel()), verticalAlignment = Alignment.CenterVertically) {
+                MuteButton(p)
+                PlayerRail({ p.volume }, Modifier.weight(1f).height(28.dp).focusRequester(focus),
+                    "音量", 4f, true, live = true, commit = player::volume)
+                Line((p.volume * 100).roundToInt().toString() + "%", Modifier.width(40.dp), size = 12)
             }
         }
     }
@@ -902,12 +911,17 @@ internal fun Session.SideLyrics() {
 
 @Composable
 internal fun Session.MiniPlayer() {
-    val main = window
-    val state = rememberWindowState(width = 420.dp, height = 76.dp)
+    val state = rememberWindowState(width = 436.dp, height = 86.dp)
     Window({ mini = false }, state, title = "Coda · 迷你播放器", alwaysOnTop = true,
-        undecorated = true, transparent = true, resizable = false, onPreviewKeyEvent = ::handleKey) {
+        undecorated = true, transparent = true, resizable = false, onPreviewKeyEvent = { event ->
+            if (event.key == Key.Escape && event.type == KeyEventType.KeyDown && !ModalGate.active) {
+                mini = false
+                true
+            } else handleKey(event)
+        }, onKeyEvent = ::unhandledSpace) {
         activity.CompanionWindow(window)
         RestoreBounds("mini", window, false)
+        window.FocusMainLayer()
         WindowDraggableArea(Modifier.fillMaxSize()) {
             val p = playbackLayout()
             val seek = remember(p.currentId) { SeekPreview(p.currentId) }
@@ -923,9 +937,7 @@ internal fun Session.MiniPlayer() {
                         Transport(p, false, 31, 20)
                         Loudness(p)
                         Glyph(R.OpenInFull, "返回主窗口", hit = 30, size = 17) {
-                            main.isVisible = true
-                            if (main is java.awt.Frame) main.extendedState = main.extendedState and java.awt.Frame.ICONIFIED.inv()
-                            main.toFront()
+                            showMain()
                             mini = false
                         }
                         Glyph(R.Close, "关闭迷你播放器", hit = 30, size = 17) { mini = false }

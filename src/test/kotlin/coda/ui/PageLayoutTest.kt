@@ -52,6 +52,17 @@ class PageLayoutTest {
         }
     }
 
+    @Test fun settingsDirectoryFitsTwoColumnsAtDefaultSizeAndStacksForLargeType() {
+        val layout = PageLayout.Standard
+        // A 1200dp frame can have 5dp non-client borders on each side.
+        val width = 1190.dp
+        val limit = layout.settingsWidth(width, 1f)
+        assertTrue(limit > layout.formWidth)
+        assertTrue((minOf(limit, width) - layout.inset.dp * 2 - PageLayout.columnGap) / 2 >= 560.dp)
+        assertEquals(layout.formWidth, layout.settingsWidth(width, 1.35f))
+        assertEquals(layout.formWidth, layout.settingsWidth(960.dp, 1f))
+    }
+
     @Test fun shortWideWindowReservesSpaceForTheBottomPlayer() {
         val small = WindowChrome(1280.dp, 690.dp, false)
         val large = WindowChrome(1920.dp, 1040.dp, false)

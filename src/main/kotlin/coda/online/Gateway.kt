@@ -11,6 +11,7 @@ import coda.plugins.PluginCallTrace
 import coda.plugins.PluginHost
 import coda.plugins.PluginRecord
 import coda.plugins.SourceMode
+import coda.plugins.ServiceSpec
 import coda.plugins.safePluginPath
 import coda.plugins.serviceDescription
 import coda.plugins.reviewedBinding
@@ -64,20 +65,24 @@ internal fun PluginRecord.extensionDetails(root: File): ExtensionDetails {
         grants.loginPage, grants.dynamicMedia, grants.deniedFeatures, declarations,
         manifest.services.associate { it.id to serviceDescription(it) },
         manifest.services.mapNotNull { spec -> spec.recommendedEndpoint?.let { spec.id to it } }.toMap(),
-        manifest.services.mapNotNull { spec -> spec.preset?.let { spec.id to it } }.toMap())
+        manifest.services.mapNotNull { spec -> spec.preset?.let { spec.id to it } }.toMap(),
+        manifest.services.associate { it.id to signingIssue(it, active(it.source)) })
 }
 
 internal fun PluginRecord.signingIssue(source: String, account: String?): AccessIssue? =
     manifest.services.firstNotNullOfOrNull { spec ->
         if (spec.source != source) return@firstNotNullOfOrNull null
-        val binding = reviewedBinding(spec)
-        when {
-            binding == null -> AccessIssue.Signer
-            account.isNullOrEmpty() && !binding.anonymous -> AccessIssue.SignerGuest
-            !account.isNullOrEmpty() && account !in binding.accounts -> AccessIssue.SignerAccount
-            else -> null
-        }
+        signingIssue(spec, account)
     }
+
+private fun PluginRecord.signingIssue(spec: ServiceSpec, account: String?): AccessIssue? {
+    val binding = reviewedBinding(spec) ?: return AccessIssue.Signer
+    return when {
+        account.isNullOrEmpty() && !binding.anonymous -> AccessIssue.SignerGuest
+        !account.isNullOrEmpty() && account !in binding.accounts -> AccessIssue.SignerAccount
+        else -> null
+    }
+}
 
 internal class Gateway(val host: PluginHost, val lx: LxRegistry, override val log: coda.Diagnostics? = null) : LyricProviders {
     private val mutable = MutableStateFlow(PlatformState())

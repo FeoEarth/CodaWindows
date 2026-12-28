@@ -265,6 +265,13 @@ private fun String.limitSearchText() = when {
     else -> take(256)
 }
 
+internal fun Session.rememberSearch(text: String) {
+    if (text.isBlank()) return
+    searches.remove(text)
+    searches.add(0, text)
+    if (searches.size > 12) searches.removeLast()
+}
+
 @Composable
 internal fun Session.Search(data: CollectionState, short: Boolean, inlineActions: Boolean) {
     val services by online.state.collectAsState()
@@ -291,13 +298,17 @@ internal fun Session.Search(data: CollectionState, short: Boolean, inlineActions
     val tab = tabs.getOrNull(r.sort) ?: tabs.firstOrNull()
     val combined = r.combined && tabs.size > 1
     fun submit(text: String, explicit: Boolean = true) {
-        keyword = text.trim()
-        if (explicit) query = keyword
-        if (explicit && keyword.isNotEmpty()) {
-            searches.remove(keyword)
-            searches.add(0, keyword)
-            if (searches.size > 12) searches.removeLast()
+        val term = text.trim()
+        if (explicit) {
+            query = term
+            rememberSearch(term)
         }
+        if (keyword == term && term.isNotEmpty()) {
+            val current = r.cached.filterKeys { key -> key is SearchRequestKey && key.keyword == term &&
+                key.source in selected && key.version == r.searchVersion && (combined || key.category == tab?.first) }
+            if (current.values.all { it.error == null && !it.olderThan(300_000) }) return
+        }
+        keyword = term
         r.resetSearchResults()
     }
     // Keep uncommitted IME text in the editor and out of both plugin requests.
@@ -373,9 +384,16 @@ internal fun Session.Search(data: CollectionState, short: Boolean, inlineActions
         }
         val terms = if (query.isBlank()) searches.toList() else emptyList()
         val hints = suggestions.filterNot { it in terms }
-        if (terms.isNotEmpty() || hints.isNotEmpty()) LazyRow(
-            Modifier.widthIn(max = feedMaxWidth).fillMaxWidth().height(if (short) 36.dp else 48.dp),
-            state = key(query, platform) { rememberLazyListState() },
+        val hintsState = key(query, platform) { rememberLazyListState() }
+        val scrollHints = rememberCoroutineScope()
+        if (terms.isNotEmpty() || hints.isNotEmpty()) Row(Modifier.widthIn(max = feedMaxWidth).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (hintsState.canScrollBackward) Glyph(R.ChevronLeft, "上一组搜索词") {
+                scrollHints.launch { hintsState.animateScrollToItem((hintsState.firstVisibleItemIndex - 3).coerceAtLeast(0)) }
+            }
+            LazyRow(
+            Modifier.weight(1f).height(if (short) 36.dp else 48.dp),
+            state = hintsState,
             contentPadding = PaddingValues(horizontal = pad), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (terms.isNotEmpty()) item {
@@ -400,6 +418,11 @@ internal fun Session.Search(data: CollectionState, short: Boolean, inlineActions
                 }
             }
             items(hints) { term -> Pill(term.take(30)) { submit(term) } }
+            }
+            if (hintsState.canScrollForward) Glyph(R.ChevronRight, "下一组搜索词") {
+                scrollHints.launch { hintsState.animateScrollToItem((hintsState.firstVisibleItemIndex + 3)
+                    .coerceAtMost((hintsState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))) }
+            }
         }
         if (keyword.isBlank() && query.isNotBlank()) {
             Box(Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 12.dp)) { LoadingRail(0) }
@@ -670,6 +693,13 @@ internal fun ResultPage.advancesShelf(next: ResultPage): Boolean {
     return false
 }
 
+private fun <T> List<T>.containsBatch(batch: List<T>): Boolean {
+    if (batch.isEmpty()) return true
+    val remaining = batch.toHashSet()
+    for (row in this) if (remaining.remove(row) && remaining.isEmpty()) return true
+    return false
+}
+
 private fun <T> List<T>.appendPage(next: List<T>): List<T> = when {
     next.isEmpty() -> this
     isEmpty() -> next
@@ -748,12 +778,15 @@ internal class Request {
 
     suspend fun loadPage(fetch: suspend (Int) -> ResultPage) {
         val before = if (replacing) ResultPage() else page
-        val skip = before.songs.size + before.entries.size + before.comments.size
+        val skip = before.nextOffset ?: (before.songs.size + before.entries.size + before.comments.size + before.files.size)
         val pending = CatalogCursors(cursors)
         val next = withContext(pending) { fetch(skip) }
         currentCoroutineContext().ensureActive()
-        if (next.entries.isNotEmpty() && this.entryPages.lastOrNull() == next.entries)
+        if (next.entries.isNotEmpty() && next.entries in entryPages)
             error("来源重复返回同一页，请刷新后重试")
+        if (before.nextOffset != null && (next.songs.isNotEmpty() || next.files.isNotEmpty()) &&
+            before.songs.containsBatch(next.songs) && before.files.containsBatch(next.files))
+            error("云盘重复返回已加载的内容，请刷新后重试")
         this.advanced = before.advancesShelf(next)
         if (next.entries.isNotEmpty()) this.entryPages = this.entryPages + listOf(next.entries)
         this.page = next.copy(
@@ -761,7 +794,7 @@ internal class Request {
             title = next.title.ifBlank { before.title }, description = next.description.ifBlank { before.description },
             detail = next.detail ?: before.detail, songs = before.songs.appendPage(next.songs),
             entries = before.entries.appendPage(next.entries), comments = before.comments.appendPage(next.comments), more = next.more &&
-                (next.songs.isNotEmpty() || next.entries.isNotEmpty() || next.comments.isNotEmpty()))
+                (next.songs.isNotEmpty() || next.entries.isNotEmpty() || next.comments.isNotEmpty() || next.files.isNotEmpty()))
         cursors = pending.values
         replacing = false
         completedAt = System.nanoTime()

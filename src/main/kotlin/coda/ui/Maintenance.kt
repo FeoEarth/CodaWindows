@@ -42,20 +42,6 @@ internal fun Session.About() {
                 Pill("免责声明", R.Policy) { ask("免责声明", clauses.joinToString("\n\n") { it.first + "\n" + it.second }, "关闭") {} }
                 Text("本软件按现状提供，不保证第三方服务始终可用。安装第三方插件前请核对来源及授权。仅播放或保存有权使用的音乐。")
                 PreferenceLink(Page.Licenses, R.Description)
-                PreferenceActions {
-                    mapOf("LICENSE" to "开源协议", "NOTICE.md" to "版权声明", "licenses" to "第三方许可").forEach { (path, label) ->
-                        val target = home.resolve(path)
-                        Pill(label, enabled = Files.exists(target)) {
-                            work {
-                                if (Files.isDirectory(target)) withContext(Dispatchers.IO) { Desktop.getDesktop().open(target.toFile()) }
-                                else {
-                                    val text = withContext(Dispatchers.IO) { Files.readString(target) }
-                                    ask(label, text, "关闭") {}
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
     }
@@ -103,7 +89,7 @@ internal fun Session.Storage() {
             }
             Spacer(Modifier.height(16.dp))
             Panel {
-                DownloadPreference()
+                PreferenceLink(Page.Network, R.Headphones, "下载音质")
                 PlaybackCacheSettings()
             }
         }
@@ -211,6 +197,17 @@ internal fun Session.Licenses() {
             PreferenceNote("Coda Windows  ·  GNU AGPL-3.0-or-later")
             Spacer(Modifier.height(12.dp))
             if (error.isNotEmpty()) Text(error,color = colors.error)
+            if (names.orEmpty().any { it.startsWith("licenses") }) {
+                Pill("打开第三方许可目录", R.FolderOpen) {
+                    work {
+                        withContext(Dispatchers.IO) {
+                            val folder = home.resolve("licenses").toRealPath()
+                            require(folder.startsWith(home.toRealPath()) && Files.isDirectory(folder))
+                            Desktop.getDesktop().open(folder.toFile())
+                        }
+                    }
+                }
+            }
             if (names?.isEmpty() == true) PreferenceNote("未找到随包分发的许可文件")
         }
         val files = names.orEmpty()

@@ -67,9 +67,9 @@ internal fun CodaCheck(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?,
 }
 
 @Composable
-internal fun CodaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit,
-                        modifier: Modifier = Modifier, enabled: Boolean = true) {
-    val source = remember { MutableInteractionSource() }
+internal fun CodaSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?,
+                        modifier: Modifier = Modifier, enabled: Boolean = true,
+                        source: MutableInteractionSource = remember { MutableInteractionSource() }) {
     val hover by source.collectIsHoveredAsState()
     val focused by source.collectIsFocusedAsState()
     val pressed by source.collectIsPressedAsState()
@@ -79,7 +79,7 @@ internal fun CodaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit,
     val travel = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
     val active = colors.primary
     Box(modifier.size(42.dp,30.dp).then(if (enabled) hand else Modifier)
-        .toggleable(checked,source,null,enabled,Role.Switch,onCheckedChange)
+        .then(if (onCheckedChange == null) Modifier else Modifier.toggleable(checked,source,null,enabled,Role.Switch,onCheckedChange))
         .alpha(if (enabled) 1f else .44f),Alignment.Center) {
         if (focused) Box(Modifier.size(42.dp,28.dp).border(1.dp,colors.primary,CircleShape))
         Box(Modifier.size(36.dp,22.dp).drawBehind {

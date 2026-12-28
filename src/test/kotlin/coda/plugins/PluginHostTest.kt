@@ -16,7 +16,11 @@ import java.util.Base64
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 class PluginHostTest {
     private val cipher = PluginCipher(ByteArray(32) { it.toByte() })
@@ -74,6 +78,83 @@ class PluginHostTest {
 
     private fun PluginHost.query(q: String, account: String = "") =
         invoke("test", "search@1", "searchSongs", JSONArray().put(q), account)
+
+    @Test fun pluginHttpDecisionsResumeTheSessionAndSurviveRestartWithoutCrossingUses() = runBlocking<Unit> {
+        val files = bundle(code = """
+            module.exports.activate = c => {
+              let calls = 0
+              c.sources.register({id:'test',capabilities:{
+                'search@1':{ async searchSongs(q) {
+                  ++calls
+                  if (q === 'ask') {
+                    try { await c.net.fetch('http://' + 'blocked.example.org/path?token=private') } catch (_) {}
+                  }
+                  return calls
+                }},
+                'playback.audio@1':{ getAudioSource(){return null} }
+              }})
+            }
+        """.trimIndent()).toMutableMap()
+        files["plugin.json"] = files.getValue("plugin.json").replace("auth@1","playback.audio@1")
+        suspend fun pending() = withTimeout(5000) { pluginInteractions.current.first { it is AddressReview } as AddressReview }
+        pluginInteractions.start()
+        try {
+            PluginHost(folder,cipher).use { host ->
+                val staged = host.stage(files)
+                host.install(staged, PluginGrants(setOf("net"), httpMode = HttpMode.Ask))
+                val revision = host.list().single().revision
+                val first = async(Dispatchers.IO) { host.query("ask") }
+                val request = pending()
+                assertEquals("http://blocked.example.org", request.origin)
+                assertEquals(AddressUse.PluginRequest, request.use)
+                request.accept(AddressChoice.Deny)
+                assertEquals(1, first.await())
+                val one = "http://cdn.example.org:8010"
+                val audio = async(Dispatchers.IO) { host.checkUrl("test", "$one/a") }
+                val prompt = pending()
+                assertEquals(AddressUse.PluginAudio, prompt.use)
+                prompt.accept(AddressChoice.Allow)
+                audio.await()
+                host.checkUrl("test", "$one/b")
+                val current = host.list().single().grants
+                assertTrue(current.addresses.getValue(one).audio == true)
+                assertNull(current.addresses.getValue(one).publicAccess)
+                assertFailsWith<PluginFailure> { host.checkUrl("test", one, false) }
+                val checks = List(4) { n ->
+                    async(Dispatchers.IO) { host.checkUrl("test", "http://edge$n.example.org/track") }
+                }
+                pending().accept(AddressChoice.PublicHttp)
+                withTimeout(5000) { checks.forEach { it.await() } }
+                assertEquals(2, host.query("next"))
+                assertEquals(revision, host.list().single().revision)
+                assertEquals(HttpMode.Public, host.list().single().grants.httpMode)
+                assertNull(pluginInteractions.current.value)
+            }
+            PluginHost(folder,cipher).use { host ->
+                val url = "http://other.example.org:9999/song"
+                host.checkUrl("test", url)
+                assertFailsWith<PluginFailure> { host.checkUrl("test", url, false) }
+                assertFailsWith<PluginFailure> { host.checkUrl("test", "http://blocked.example.org/new") }
+                val record = host.list().single()
+                assertEquals(2, record.grants.addresses.size)
+                assertEquals(HttpMode.Public, record.grants.httpMode)
+                val editing = coda.ui.ReviewDraft(coda.online.packageReviewInfo(record.manifest,null,record,listOf(record),false))
+                assertEquals(HttpMode.Public, editing.httpMode)
+                editing.httpMode = HttpMode.Blocked
+                val revoked = editing.read().grants
+                assertEquals(setOf("http://blocked.example.org"), revoked.addresses.keys)
+                host.grants(record.id, revoked)
+                assertFailsWith<PluginFailure> { host.checkUrl("test", url) }
+                host.grants(record.id, revoked.copy(httpMode = HttpMode.Ask))
+                val inFlight = async(Dispatchers.IO) { runCatching { host.checkUrl("test", url) } }
+                val old = pending()
+                host.revoke(record.id)
+                old.accept(AddressChoice.PublicHttp)
+                assertTrue(withTimeout(5000) { inFlight.await().isFailure })
+                assertEquals(HttpMode.Blocked, host.list().single().grants.httpMode)
+            }
+        } finally { pluginInteractions.stop() }
+    }
 
     @Test fun restoredStaticCatalogNeedsNoWorkerUntilUseAndNeverPromotesBooleanProperties() = runBlocking {
         val code = """
@@ -947,6 +1028,65 @@ class PluginHostTest {
             invoke()
             assertFalse(attributed(last, "evaluate"))
         } finally { calls.close() }
+    }
+
+    @Test fun smsDialogCanResumeUntilCancellationOrExpiryAndPagingKeepsLegacyFirstReads() = runBlocking<Unit> {
+        val script = """
+            function page(args, cloud) {
+              if(args.length === 0) return {items: cloud
+                ? [{song:{id:'first'},cloudId:'f1'},{song:null,fileName:'demo',cloudId:'f2'}]
+                : [{id:'first',title:'a'}],hasMore:true};
+              if(args[0] !== 50 || args[1] !== (cloud ? 2 : 1)) throw Error("wrong page");
+              return {items:cloud ? [{song:{id:'second'},cloudId:'f3'}] : [{id:'second',title:'b'}],hasMore:false};
+            }
+            exports.activate = c => c.sources.register({id:'test',capabilities:{
+              'auth@1':{sendSmsCode:()=>({resendSeconds:45}),smsLogin:()=>({credentials:{userId:'fixture'}}),
+                restoreSession:()=>{}},
+              'library@1':{getUserPlaylists:(...args)=>page(args,false)},
+              'coda.cloud@1':{getCloudTracks:(...args)=>page(args,true)}
+            }});
+        """
+        PluginHost(folder, cipher).use { host ->
+            LxRegistry(folder.resolve("lx")).use { lx ->
+                val staged = host.stage(bundle(code = script).mapValues { (name, text) ->
+                    if (name == "plugin.json") text.replace("search@1", "library@1\",\"coda.cloud@1") else text
+                })
+                host.install(staged,PluginGrants(staged.manifest.permissions,staged.manifest.hosts))
+                val gate = Gateway(host,lx)
+                gate.refresh()
+                var now = 0L
+                val accounts = Accounts(gate) { now }
+                suspend fun send() = accounts.sendSms("test","00000000","852")
+                send()
+                assertEquals("852",accounts.pendingSms("test")?.country)
+                accounts.cancelLogin("test",null)
+                assertNull(accounts.pendingSms("test"))
+                assertEquals(45,accounts.smsRetrySeconds("test"))
+                now += 45_000
+                send()
+                now += 300_000
+                assertNull(accounts.pendingSms("test"))
+                assertFailsWith<IllegalStateException> { accounts.smsLogin("test","00000000","852","000000") }
+                send()
+                gate.refresh()
+                val receipt = assertNotNull(accounts.pendingSms("test"))
+                assertFailsWith<IllegalStateException> { accounts.smsLogin("test","00000001","852","000000") }
+                accounts.smsLogin("test",receipt.phone,receipt.country,"000000")
+                assertNull(accounts.pendingSms("test"))
+                gate.refresh()
+                val catalog = MusicCatalog(gate)
+                for (member in listOf("getCloudTracks","getUserPlaylists")) {
+                    val request = coda.ui.Request()
+                    request.loadPage { catalog.browse("test",member,it) }
+                    assertTrue(request.page.more)
+                    request.loadPage { catalog.browse("test",member,it) }
+                    assertFalse(request.page.more)
+                    val result = request.page
+                    assertEquals(listOf("first","second"),result.songs.map { it.id } + result.entries.map { it.id })
+                    if (member == "getCloudTracks") assertEquals("demo",result.files.single().name)
+                }
+            }
+        }
     }
 
     @Test fun smsResendKeepsTheWorkerAndHonorsThePluginDelay() = kotlinx.coroutines.runBlocking<Unit> {

@@ -58,7 +58,17 @@ internal fun Session.CloudUploads(sources: List<Source>, compact: Boolean = fals
     if (targets.isEmpty()) return
     var failed by remember(targets) { mutableStateOf<Pair<Source, List<String>>?>(null) }
     var expanded by remember(targets) { mutableStateOf(false) }
+    fun canUpload(source: Source): Boolean {
+        val plugin = online.state.value.plugins.firstOrNull { it.id == source.pluginId }
+        if ("upload" !in plugin?.details?.deniedFeatures.orEmpty()) return true
+        ask("需要上传权限", "请在该插件的权限中核对上传操作，保存后再选择文件。", "审核权限") {
+            work { online.permissions(source.pluginId) }
+        }
+        return false
+    }
+    var progress by remember(targets) { mutableStateOf("") }
     fun upload(source: Source, paths: List<String>) {
+        if (!canUpload(source)) return
         val identity = runCatching { app.transferIdentity(source.id) }.getOrNull()
         if (identity == null || identity.first != source.installation || identity.third != source.account) {
             notify("来源或账户已变更，请刷新云盘")
@@ -67,29 +77,40 @@ internal fun Session.CloudUploads(sources: List<Source>, compact: Boolean = fals
         ask("上传 ${paths.size} 个文件到${source.name}？", paths.take(5).joinToString("\n"), "上传") {
             work {
                 val pending = mutableListOf<String>()
-                for (path in paths) {
-                    currentCoroutineContext().ensureActive()
-                    try {
-                        online.uploadCloudFile(source.id,path,identity)
-                    } catch (e: Exception) {
+                var reason = ""
+                try {
+                    for ((index, path) in paths.withIndex()) {
                         currentCoroutineContext().ensureActive()
-                        pending += path
+                        progress = "上传 " + (index + 1) + " / " + paths.size
+                        try {
+                            online.uploadCloudFile(source.id,path,identity)
+                        } catch (e: Exception) {
+                            currentCoroutineContext().ensureActive()
+                            pending += path
+                            if (reason.isEmpty()) reason = when (e) {
+                                is coda.plugins.PluginFailure -> coda.plugins.pluginProblem(e)
+                                is java.io.IOException -> "文件或网络不可用"
+                                else -> "请核对账号、文件和上传权限"
+                            }
+                        }
                     }
-                }
+                } finally { progress = "" }
                 failed = if (pending.isEmpty()) null else source to pending
-                notify("上传完成 ${paths.size - pending.size} 项 · 未确认 ${pending.size} 项")
+                notify("上传完成 ${paths.size - pending.size} 项 · 未确认 ${pending.size} 项" +
+                    if (pending.isEmpty()) "" else "\n$reason。请核对云盘后再重试。")
                 refresh++
             }
         }
     }
     fun pick(source: Source) {
-        if (busy == 0) choose("选择歌曲",multi = true) { upload(source,it) }
+        if (busy == 0 && canUpload(source)) choose("选择歌曲",multi = true, extensions = coda.library.audioExtensions.toList()) { upload(source,it) }
     }
     fun open() {
         if (targets.size == 1 && failed == null) pick(targets.single()) else expanded = true
     }
     Box {
-        if (compact) Glyph(R.Upload,"上传歌曲",enabled = busy == 0,active = failed != null) { open() }
+        if (progress.isNotEmpty()) Caption(progress)
+        else if (compact) Glyph(R.Upload,"上传歌曲",enabled = busy == 0,active = failed != null) { open() }
         else Pill("上传歌曲",R.Upload,enabled = busy == 0) { open() }
         CodaMenu(expanded, { expanded = false }) {
             failed?.let { (source, paths) ->
@@ -177,7 +198,7 @@ internal fun Session.CloudList(
             }
         }
         if (drives.isNotEmpty() && size == 0 && !loading && drives.all { it.second.error == null && it.second.page.files.isEmpty() }) {
-            item { Blank(R.Cloud, "云盘还没有歌曲", "上传音乐后可在这里刷新查看。") }
+            item { Blank(R.Cloud, "云盘还没有歌曲", "上传音乐后可在这里刷新查看。") { CloudUploads(drives.map { it.first }) } }
         }
         if (loading && size == 0) filteringRows(8, columns, if (compactWindow) 54 else 64)
         else if (filtered == null) filteringRows(size, columns, if (compactWindow) 54 else 64)
@@ -189,6 +210,10 @@ internal fun Session.CloudList(
         collectionTracks(this@CloudList, trackRows, columns)
         for ((source, response) in drives) {
             unmatchedFiles(this@CloudList,response.page.files,source.name.takeIf { drives.size > 1 })
+            if (response.page.more && response.error == null) item(key = "drive-more-" + source.id) {
+                Pill(if (response.loading) "正在读取…" else "加载更多 · " + source.name,
+                    R.ExpandMore, enabled = !response.loading) { response.more() }
+            }
         }
     }
 }

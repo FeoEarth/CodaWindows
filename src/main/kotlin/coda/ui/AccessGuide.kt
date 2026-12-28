@@ -54,15 +54,15 @@ private val serviceIssues = setOf(AccessIssue.Signer, AccessIssue.SignerGuest, A
 internal fun AccessIssue.steps(lx: Boolean) = when (this) {
     AccessIssue.Login -> "打开「权限」，核对访问网络、加密存储和打开网页。需要内嵌验证时再勾选「允许交互登录页面」。保存后返回账号管理重新登录。"
     AccessIssue.Plugin -> if (lx)
-        "核对此音源的联网方式。HTTP 要单独允许，可展开清单后一次勾选。曾拒绝的地址仍会被阻止，可在「按地址授权 → 高级设置」核对记录。"
-    else "在「权限」核对相应操作和访问网络，在「网络」核对请求和音频地址。只选择你信任的地址，保存后重试。"
+        "核对此音源的联网方式。使用动态 HTTP 地址时，可为信任的音源选择「允许公网 HTTP」。曾拒绝的地址仍会被阻止，可在「高级设置」核对并撤销单条记录，无需切换联网方式。"
+    else "在「权限」核对相应操作和访问网络，在「网络」核对请求和音频地址。可信插件使用动态 HTTP 地址时，可选「允许公网 HTTP」。"
     AccessIssue.Playback -> "在「权限」打开「获取音频」，在「网络」核对音频域名。保存后重试，或在音源优选中手动选择其他可播放的版本。"
     AccessIssue.Probe -> "在「权限」打开「查询可用音质」，返回音源优选重试。这项操作可能消耗音源额度。"
     AccessIssue.Search -> "在「权限」打开「搜索」。如需跨平台自动匹配，还要核对目标曲库的「自动跨源匹配」。"
     AccessIssue.Automatic -> "在「权限」打开「自动跨源匹配」和「查询可用音质」，或继续手动选源。自动查询可能消耗额度。"
     AccessIssue.Download -> "在「权限」检查「获取音频」和「保存到下载目录」。保存后回到下载任务点重试。平台仍须允许下载，试听和受保护的内容无法导出。"
     AccessIssue.LxAutomatic -> "在音源权限中允许自动匹配，确认后重试。也可保留手动模式，在「音源优选」点选该音源。自动匹配会提供公开曲目信息，可能消耗额度。"
-    AccessIssue.Catalog -> "先检查 LX 支持的目标平台。例如用汽水播放 QQ 歌单，请启用汽水插件的「搜索」和「自动跨源匹配」。原平台可以保持停用。只有匹配到同一录音才能播放。"
+    AccessIssue.Catalog -> "请启用 LX 支持的目标平台插件，核对「搜索」和「自动跨源匹配」权限。原平台可以保持停用。只有匹配到同一录音才能播放。"
     AccessIssue.SignIn -> "在账号管理里登录或重新验证对应的平台，再重试刚才的操作。登录或切换账号后，签名服务也需要单独授权。"
     AccessIssue.Membership -> "当前账号无权使用此音质。可切换有权限的账号，或在音源优选中选择可用版本。修改插件授权无法增加平台权益。"
     AccessIssue.Signer -> "在签名服务中选择「智能优选」或填写可信的 HTTPS 服务地址。核对服务后，按使用方式勾选游客请求或当前账号。"
@@ -115,6 +115,9 @@ internal fun Session.AccessGuidance() {
             val title = if (issue == AccessIssue.Plugin && lx) "请检查 LX 音源的联网权限" else issue.label
             ReviewText(if (name.isNullOrBlank() || issue == AccessIssue.Catalog) title else "$name · $title", true)
             ReviewText(issue.steps(lx))
+            if (issue in setOf(AccessIssue.Membership, AccessIssue.Playback, AccessIssue.LxAutomatic) && currentSong != null) {
+                Pill("打开音源优选") { close(); openQuality() }
+            }
             when {
                 issue == AccessIssue.Catalog -> {
                     val scripts = state.plugins.filter { it.lx && it.enabled && it.error == null && it.sources.isNotEmpty() }
@@ -153,8 +156,8 @@ internal fun Session.AccessGuidance() {
                     ReviewWarning("服务会收到签名所需的请求信息。授权账号时可能包含会话 Cookie，请先核实服务地址。")
                     val service = plugin?.services?.entries?.singleOrNull()
                     if (plugin != null && service != null && plugin.details?.approved == true && source != null) {
-                        val url = service.value.ifBlank { plugin.details.serviceRecommendations[service.key].orEmpty() }
-                        if (url.isNotBlank()) Pill(if (service.value.isBlank()) "审核智能优选" else "审核当前签名服务",
+                        val url = service.value.ifBlank { (plugin.details.serviceRecommendations[service.key] ?: plugin.details.servicePresets[service.key]).orEmpty() }
+                        if (url.isNotBlank()) Pill(if (service.value.isBlank()) "审核推荐服务" else "审核当前签名服务",
                             R.VerifiedUser, true) {
                             close()
                             work("签名服务设置已保存") { online.service(plugin.id,service.key,url,"") }

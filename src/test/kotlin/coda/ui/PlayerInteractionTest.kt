@@ -111,6 +111,28 @@ class PlayerInteractionTest {
         )) assertFalse(sameQueueLayout(p, change))
     }
 
+    @Test fun edgeScrollingUsesActualTravelAndStopsAtSectionBoundaries() {
+        val drag = QueueDrag()
+        drag.start(6, 3..30, 50, 125f, 100)
+        assertEquals(0f, drag.scrollSpeed(300))
+        drag.move(290f)
+        assertTrue(drag.scrollSpeed(300) > 0)
+        drag.scroll(500f)
+        assertEquals(19, drag.destination)
+        assertEquals(265f, drag.top)
+        drag.scroll(600f)
+        assertEquals(30, drag.destination)
+        assertEquals(0f, drag.scrollSpeed(300))
+        drag.move(10f)
+        assertTrue(drag.scrollSpeed(300) < 0)
+        drag.scroll(-1150f)
+        assertEquals(3, drag.destination)
+        assertEquals(0f, drag.scrollSpeed(300))
+        drag.clear()
+        assertEquals(0f, drag.scrollSpeed(300))
+        assertEquals(0f, queueEdgeSpeed(Float.NaN, 300, 50))
+    }
+
     @Test fun dragPreviewMovesOnlyCrossedSlotsAndTracksOvershoot() {
         for (stride in listOf(52, 65, 78, 93, 124)) {
             val drag = QueueDrag()

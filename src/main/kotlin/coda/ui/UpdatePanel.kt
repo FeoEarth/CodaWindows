@@ -18,7 +18,7 @@ import kotlinx.coroutines.withContext
 import java.awt.KeyboardFocusManager
 
 @Composable
-internal fun UpdateChecks(service: UpdateStore) {
+internal fun UpdateChecks(service: UpdateStore, open: () -> Unit) {
     val state by service.state.collectAsState()
     LaunchedEffect(service, state.automatic) {
         while (state.automatic) {
@@ -32,7 +32,7 @@ internal fun UpdateChecks(service: UpdateStore) {
             snapshotFlow { ModalGate.active }.first { !it }
             show = true
         }
-        if (show) CodaDialog(state.message,service::dismiss,"知道了",service::dismiss,cancel = null) {
+        if (show) CodaDialog(state.message,service::dismiss,"查看更新",{ service.dismiss(); open() },cancel = "稍后") {
             Text("可在「关于与更新」中查看发行说明、下载并校验新版本。")
         }
     }

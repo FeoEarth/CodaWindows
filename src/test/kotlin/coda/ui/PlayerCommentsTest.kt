@@ -10,6 +10,18 @@ class PlayerCommentsTest {
     private val original = Song("origin","1","离岸","甲 / 乙","海",120000,accountId = "me")
     private val matched = original.copy(sourceId = "target",id = "other",accountId = "account")
 
+    @Test fun composingAndChangingSelectionNeverAuthorizeSending() {
+        val draft = CommentDraft()
+        draft.edit(androidx.compose.ui.text.input.TextFieldValue("hao", composition = androidx.compose.ui.text.TextRange(0, 3)))
+        assertFalse(draft.canPost)
+        draft.edit("好")
+        assertTrue(draft.canPost)
+        draft.edit("Cookie: sample=test")
+        draft.edit(draft.value.copy(selection = androidx.compose.ui.text.TextRange(1)))
+        assertFalse(draft.canPost)
+        assertEquals("好", draft.text)
+    }
+
     @Test fun rejectingAPasteNeitherStoresLoginDataNorPublishesAnOldDraft() {
         val draft = CommentDraft()
         assertFalse(draft.canPost)

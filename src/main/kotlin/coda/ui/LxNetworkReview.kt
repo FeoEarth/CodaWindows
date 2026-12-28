@@ -16,19 +16,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import coda.plugins.*
 
-@Composable
-internal fun ReviewLxAddress(request: LxAddressReview) {
-    CodaDialog("允许音源访问这个地址吗？", request::dismiss, "允许", { request.accept(true) },
-        cancel = null, secondary = { DialogButton("拒绝") { request.accept(false) } }) {
-        ReviewText("音源“${reviewLabel(request.name)}”可能向此地址发送歌曲信息。")
-        Surface(Modifier.fillMaxWidth(), shape = small, color = colors.background) {
-            Box(Modifier.padding(12.dp)) { ReviewText(request.origin, emphasized = true) }
-        }
-        if (request.origin.startsWith("http://")) ReviewWarning("明文 HTTP 可能被窃听或篡改。仅允许读取此地址的公开数据和音频。")
-        ReviewText("选择仅对该协议、域名和端口生效。可在音源授权设置中清除记录。")
-    }
-}
-
 internal class LxDraft(val request: LxReview, defaults: Set<ImportDefault> = ImportDefault.standard) {
     private val initial = defaults.takeIf { request.firstImport && !request.editing }.orEmpty()
     var selected by mutableStateOf(true)
@@ -37,9 +24,11 @@ internal class LxDraft(val request: LxReview, defaults: Set<ImportDefault> = Imp
     var keep by mutableStateOf(request.keepOrigin)
     var automatic by mutableStateOf(request.automatic || ImportDefault.LxAutomatic in initial)
     var offlineStartup by mutableStateOf(request.offlineStartup || ImportDefault.LxOfflineStartup in initial)
-    var askHttp by mutableStateOf(request.askHttp || ImportDefault.LxAskHttp in initial)
+    var httpMode by mutableStateOf(if (request.firstImport && !request.editing) initial.httpMode(lx = true) else request.httpMode)
     var listedHttp by mutableStateOf<Boolean?>(null)
-    val allListed get() = listedHttp ?: (request.httpOrigins.isNotEmpty() && request.approved.containsAll(request.httpOrigins))
+    var forget by mutableStateOf(emptySet<String>())
+    val allListed get() = listedHttp ?: (!resetApproved && request.httpOrigins.isNotEmpty() &&
+        (request.approved - forget).containsAll(request.httpOrigins))
     var resetDenied by mutableStateOf(false)
     var resetApproved by mutableStateOf(false)
     var expanded by mutableStateOf(false)
@@ -52,9 +41,9 @@ internal class LxDraft(val request: LxReview, defaults: Set<ImportDefault> = Imp
         require("*" !in hosts) { "如需访问所有公网域名，请选择对应的授权方式。" }
         error = ""
         LxChoice(hosts, keep && request.origin != null, automatic && !offline, mode,
-            resetDenied = strict && resetDenied, resetApproved = strict && resetApproved,
-            offlineStartup = offlineStartup, askHttp = !offline && (askHttp || allListed),
-            allowListedHttp = listedHttp)
+            resetDenied = !offline && resetDenied, resetApproved = !offline && resetApproved,
+            offlineStartup = offlineStartup, httpMode = if (offline) HttpMode.Blocked else httpMode,
+            forget = forget, allowListedHttp = listedHttp.takeIf { httpMode == HttpMode.Ask })
     } catch (e: IllegalArgumentException) {
         expanded = true
         error = e.message ?: "请检查高级设置中的域名。"
@@ -92,29 +81,22 @@ internal fun LxEditor(draft: LxDraft) {
                     mode = choice
                     error = ""
                 }
-                AccessOption("按地址授权", "遇到未授权的 HTTPS 域名或端口时询问，无需预先填写。", strict) {
+                AccessOption("按地址授权 HTTPS", "遇到未授权的 HTTPS 域名或端口时询问，无需预先填写。", strict) {
                     select(LxAccessMode.Strict)
                 }
-                AccessOption("允许所有公网域名", "音源可通过 HTTPS 向任意公网域名发送歌曲信息，访问前不再询问。",
+                AccessOption("允许公网 HTTPS", "音源可通过 HTTPS 向任意公网域名发送歌曲信息，访问前不再询问。",
                     mode == LxAccessMode.Public) { select(LxAccessMode.Public) }
                 AccessOption("暂不授权", "仅保存音源，不运行脚本。", offline) { select(LxAccessMode.Offline) }
             }
             if (!offline) {
                 HorizontalDivider(color = colors.outlineVariant)
-                if (request.httpOrigins.isNotEmpty()) {
-                    var showHttp by remember { mutableStateOf(false) }
+                HttpOptions(httpMode) { httpMode = it }
+                if (httpMode == HttpMode.Ask && request.httpOrigins.isNotEmpty()) {
+                    HttpPreview(request.httpOrigins)
                     ReviewToggle("一键允许所列 HTTP 地址（${request.httpOrigins.size} 个）", allListed,
-                        "允许此音源使用下列地址。其他地址仍会询问。HTTP 内容可能被窃听或篡改。") {
+                        "允许此音源使用以上地址，已拒绝的地址除外。其他地址仍会询问。HTTP 内容可能被窃听或篡改。") {
+                        if (it) forget = forget - request.approved.intersect(request.httpOrigins.toSet())
                         listedHttp = it
-                    }
-                    Disclosure("查看 HTTP 地址", showHttp) { showHttp = !showHttp }
-                    if (showHttp) ReviewText(request.httpOrigins.joinToString("\n"))
-                }
-                if (!allListed) {
-                    val hint = if (request.httpOrigins.isEmpty()) "首次使用时询问。HTTP 内容可能被窃听或篡改。"
-                    else "仅在首次使用未授权的地址时询问。"
-                    ReviewToggle("逐个询问 HTTP 地址", askHttp, hint) {
-                        askHttp = it
                     }
                 }
                 ReviewToggle("启动时不联网", offlineStartup,
@@ -122,27 +104,24 @@ internal fun LxEditor(draft: LxDraft) {
                     offlineStartup = it
                 }
             }
-            if (mode == LxAccessMode.Public && request.denied.isNotEmpty()) {
-                ReviewText("此前拒绝的 ${request.denied.size} 个地址仍会被阻止。可在「按地址授权」的高级设置中清除记录。")
-            }
-            if (strict) {
+            if (!offline && (strict || request.approved.isNotEmpty() || request.denied.isNotEmpty())) {
                 HorizontalDivider(color = colors.outlineVariant)
                 val summary = buildList {
-                    if (value.isNotBlank()) add("已填域名")
-                    if (request.approved.isNotEmpty() && !resetApproved) add("已允许 ${request.approved.size}")
-                    if (request.denied.isNotEmpty() && !resetDenied) add("已拒绝 ${request.denied.size}")
+                    if (strict && value.isNotBlank()) add("已填域名")
+                    if (!resetApproved) (request.approved - forget).size.takeIf { it > 0 }?.let { add("已允许 $it") }
+                    if (!resetDenied) (request.denied - forget).size.takeIf { it > 0 }?.let { add("已拒绝 $it") }
                 }
                 Disclosure((listOf("高级设置") + summary).joinToString("  ·  "), expanded) { expanded = !expanded }
                 if (expanded) {
-                    HostEditor(request.suggestions, value) {
+                    if (strict) HostEditor(request.suggestions, value) {
                         value = it
                         error = ""
                     }
-                    OriginHistory("允许", request.approved, resetApproved) {
+                    OriginHistory("允许", request.approved, resetApproved, forget, { forget = it; listedHttp = null }) {
                         resetApproved = it
                         listedHttp = if (it) false else null
                     }
-                    OriginHistory("拒绝", request.denied, resetDenied) { resetDenied = it }
+                    OriginHistory("拒绝", request.denied, resetDenied, forget, { forget = it }) { resetDenied = it }
                 }
             }
         }
@@ -190,9 +169,24 @@ private fun HostEditor(suggestions: List<String>, value: String, change: (String
 }
 
 @Composable
-private fun OriginHistory(decision: String, origins: Set<String>, clear: Boolean, change: (Boolean) -> Unit) {
+internal fun HttpPreview(origins: Collection<String>) {
+    var show by remember(origins) { mutableStateOf(false) }
+    ReviewText(origins.sorted().take(if (show) origins.size else 3).joinToString("\n"))
+    if (origins.size > 3) Disclosure("查看全部 HTTP 地址", show) { show = !show }
+}
+
+@Composable
+internal fun OriginHistory(
+    decision: String, origins: Set<String>, clear: Boolean, removed: Set<String>,
+    select: (Set<String>) -> Unit, change: (Boolean) -> Unit,
+) {
     if (origins.isEmpty()) return
     HorizontalDivider(color = colors.outlineVariant)
     ReviewToggle("清除已${decision}的地址记录（${origins.size}）", clear, change = change)
-    ReviewText(origins.sorted().joinToString("\n"))
+    ReviewText("撤销后按所选联网方式处理，保存后生效。")
+    origins.sorted().forEach { origin ->
+        ReviewToggle("撤销  $origin", clear || origin in removed, enabled = !clear) {
+            select(if (it) removed + origin else removed - origin)
+        }
+    }
 }

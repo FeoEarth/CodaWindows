@@ -7,6 +7,18 @@ import kotlin.math.abs
 import kotlin.test.*
 
 class CoverFlowMotionTest {
+    @Test fun smallScrollDeltasAccumulateOnlyWithinOneGestureAndDirection() {
+        val wheel = CoverWheel()
+        assertEquals(0, wheel.step(.5f, 10))
+        assertEquals(1, wheel.step(.5f, 20))
+        assertEquals(0, wheel.step(.75f, 30))
+        assertEquals(0, wheel.step(.25f, 400))
+        assertEquals(0, wheel.step(-.75f, 410))
+        assertEquals(-1, wheel.step(-.25f, 420))
+        assertEquals(0, wheel.step(Float.NaN, 430))
+        assertEquals(1, wheel.step(3f, 440))
+    }
+
     @Test fun reducedMotionFollowsDragThenSettlesWithoutAFrameClock() = runBlocking {
         val motion = CoverFlowMotion(2)
         motion.drag(3.25f)

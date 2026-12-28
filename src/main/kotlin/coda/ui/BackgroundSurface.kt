@@ -24,6 +24,21 @@ internal fun JFrame.mainLayer(): SkiaLayer? {
     return panel.components.filterIsInstance<SkiaLayer>().singleOrNull()
 }
 
+// Activating a companion window can focus the AWT frame instead of
+// its Compose canvas. Leave any already focused child alone.
+@Composable
+internal fun JFrame.FocusMainLayer() {
+    androidx.compose.runtime.DisposableEffect(this) {
+        fun forward() { if (isFocusOwner) mainLayer()?.requestFocus() }
+        val listener = object : java.awt.event.FocusAdapter() {
+            override fun focusGained(e: java.awt.event.FocusEvent) = forward()
+        }
+        addFocusListener(listener)
+        forward()
+        onDispose { removeFocusListener(listener) }
+    }
+}
+
 // Skiko reports the tiny render target to Compose as a real window resize.
 // Keep the last layout while parked. Switching to compact mode would evict
 // the visible lazy rows, reset focus and rebuild both toolbars on restore.

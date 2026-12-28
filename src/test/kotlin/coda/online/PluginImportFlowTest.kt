@@ -126,7 +126,7 @@ class PluginImportFlowTest {
     }
 
     @Test fun aStaleScriptReviewCannotRestoreRevokedPermissionsOrClearRefusals() {
-        val choice = LxChoice(emptySet(),false,true,LxAccessMode.Public,askHttp = true,allowListedHttp = true)
+        val choice = LxChoice(emptySet(),false,true,LxAccessMode.Public,httpMode = HttpMode.Ask,allowListedHttp = true)
         LxRegistry(root.resolve("lx")) { choice }.use { lx ->
             lx.install(script(1))
             val id = lx.list().single().id

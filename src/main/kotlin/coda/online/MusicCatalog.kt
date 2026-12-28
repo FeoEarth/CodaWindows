@@ -214,7 +214,9 @@ internal class MusicCatalog(private val gate: Gateway) : Catalog {
                 .optJSONArray("periods").rows().firstOrNull()?.optInt("value") ?: 0)
             "getProfileStatistics" -> read(account.ifEmpty { error("请先登录") })
             "suggestions" -> read(query, 8)
-            "getLikedSongs" -> if (offset == 0) read() else read(size, offset)
+            // Preserve zero-argument first reads for providers that return an entire library.
+            // Only callers with an explicit continuation request a subsequent page.
+            "getLikedSongs", "getCloudTracks", "getUserPlaylists" -> if (offset == 0) read() else read(size, offset)
             else -> { require(member in sections); read() }
         }
         val title = sections[member].orEmpty()
@@ -238,7 +240,8 @@ internal class MusicCatalog(private val gate: Gateway) : Catalog {
         }
         if (member != "getCloudTracks") return page(record.installation, source, account, category, response, offset, title,
             paged = member in setOf("getNewAlbums", "getCategoryPlaylists"))
-        val (matched,unmatched) = response.array().rows().partition { row ->
+        val rows = response.array().rows()
+        val (matched,unmatched) = rows.partition { row ->
             row.optJSONObject("song")?.text("id") != null || !row.has("song") && row.text("id") != null
         }
         val files = unmatched.mapNotNull { row ->
@@ -251,7 +254,10 @@ internal class MusicCatalog(private val gate: Gateway) : Catalog {
         val capacity = if (response.optLong("maxSize") > 0 && response.optLong("size",-1) >= 0) {
             "已使用 %.2f GiB / %.2f GiB".format(response.optLong("size") / 1073741824.0, response.optLong("maxSize") / 1073741824.0)
         } else ""
-        return Page(title,capacity,songs,files = files)
+        val next = offset + rows.size
+        val more = rows.isNotEmpty() && (response.opt("hasMore") as? Boolean
+            ?: (response.opt("total") as? Number)?.let { next < it.toLong() } ?: false)
+        return Page(title,capacity,songs,files = files, more = more, nextOffset = next)
     }
 
     override suspend fun detail(entry: Entry, offset: Int, member: String): Page {

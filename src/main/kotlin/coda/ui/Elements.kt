@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -150,7 +151,7 @@ internal fun Glyph(icon: ImageVector, label: String, active: Boolean = false, en
             Icon(icon, label, Modifier.size(size.dp).symbolChange(icon), fg.copy(alpha = if (enabled) fg.alpha else fg.alpha * .32f))
         }
     }
-    if (!enabled || LocalPlayerHints.current != null) button() else TooltipArea(tooltip = {
+    if (enabled && LocalPlayerHints.current != null) button() else TooltipArea(tooltip = {
         Surface(shape = small, color = colors.inverseSurface, shadowElevation = 3.dp) {
             Line(label, Modifier.padding(horizontal = 10.dp, vertical = 5.dp), 12, colors.inverseOnSurface)
         }
@@ -304,9 +305,12 @@ internal fun Choices(label: String, options: List<Pair<String, () -> Unit>>, ico
 
 @Composable
 internal fun Toggle(text: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Bar {
+    val source = remember { MutableInteractionSource() }
+    Row(Modifier.fillMaxWidth().clip(small).then(if (enabled) hand else Modifier)
+        .toggleable(checked, source, null, enabled, Role.Switch, onChange),
+        Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Line(text, Modifier.weight(1f))
-        CodaSwitch(checked, onChange, enabled = enabled)
+        CodaSwitch(checked, null, enabled = enabled, source = source)
     }
 }
 

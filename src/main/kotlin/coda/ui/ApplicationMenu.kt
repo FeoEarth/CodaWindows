@@ -48,6 +48,7 @@ internal class ApplicationMenu {
     }
 
     fun close() = show(null)
+    fun pointerPressed() { altPressed = false }
 
     fun hover(i: Int) {
         keyboard = false
@@ -126,7 +127,7 @@ internal class ApplicationMenu {
             VK.VK_END -> move(-1, edge = true)
             VK.VK_ENTER, VK.VK_SPACE -> {
                 if (index < 0) move(1)
-                rows().getOrNull(index)?.let { choose(index, it) }
+                else rows().getOrNull(index)?.let { choose(index, it) }
             }
         }
         return true

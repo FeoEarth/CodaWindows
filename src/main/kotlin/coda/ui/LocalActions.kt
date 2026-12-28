@@ -6,6 +6,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import coda.core.Song
 import coda.library.LibraryDetails
 import java.nio.file.Path
@@ -48,6 +49,7 @@ internal fun Session.playFromRoute(
 ): List<Song> {
     val rows = readyRows(songs, index)
     if (rows.songs.isNotEmpty()) {
+        if (route.page == Page.Search) rememberSearch(route.keyword)
         cancelEntryPlayback()
         if (radio) player.radio(rows.songs, rows.start) else player.play(rows.songs, rows.start)
     }
@@ -64,7 +66,7 @@ internal fun Session.enqueueFromRoute(songs: List<Song>, next: Boolean = false, 
 }
 
 internal fun Session.matchLocalFile(song: Song) {
-    choose("选择对应的本地音频") { paths ->
+    choose("选择对应的本地音频", extensions = coda.library.audioExtensions.toList()) { paths ->
         val file = paths.first()
         ask("匹配本地文件？", "将「${song.title}」在收藏、历史和歌单中的记录关联到以下文件。重复项将合并。\n$file", "匹配") {
             work("已匹配本地歌曲") { library.linkLocal(song, file) }
@@ -75,7 +77,7 @@ internal fun Session.matchLocalFile(song: Song) {
 internal fun Session.editLocal(song: Song) { localEditor = song }
 
 internal fun Session.hideLocal(song: Song) {
-    work("已在音乐库隐藏，原文件仍在") { library.hidden(song, true) }
+    work("原文件已保留。可在「本地音乐与备份」恢复隐藏歌曲") { library.hidden(song, true) }
 }
 
 @Composable
@@ -93,7 +95,9 @@ internal fun Session.LocalEditor() {
     }
     CodaDialog("编辑本地音乐资料",{ localEditor = null },"保存",{ finish(false) },
         enabled = title.isNotBlank() && busy == 0,
-        secondary = { Pill("恢复文件资料",enabled = busy == 0) { finish(true) } }) {
+        secondary = { Pill("恢复文件资料",enabled = busy == 0) {
+            ask("恢复文件资料？", "将用原文件的标签和封面替换本地修改。", "恢复", destructive = true) { finish(true) }
+        } }) {
         Caption("修改只保存在资料库中，不写入原文件。")
         listOf("歌名" to title,"歌手" to artist,"专辑" to album).forEachIndexed { i,(label,value) ->
             Bar {
@@ -104,10 +108,11 @@ internal fun Session.LocalEditor() {
                         1 -> artist = next.take(500)
                         else -> album = next.take(500)
                     }
-                },Modifier.weight(1f),hint = label)
+                },Modifier.weight(1f),hint = label, onSubmit = { if (title.isNotBlank() && busy == 0) finish(false) })
             }
         }
         Bar {
+            Cover(art?.let { song.copy(cover = it.toString()) } ?: song, Modifier.size(48.dp), thumbnail = 48.dp)
             Pill("选择自定封面") {
                 choose("选择封面", extensions = listOf("png","jpeg","jpg")) { art = Path.of(it.first()) }
             }
@@ -120,6 +125,12 @@ internal fun Session.LocalEditor() {
 internal fun Session.HiddenTracks() {
     val state by library.snapshots.collectAsState()
     val hidden = remember(state.entries) { state.entries.filter { it.hidden } }
+    val missing = remember(state.entries) { state.entries.count { it.missing } }
+    if (missing > 0) {
+        var show by remember { mutableStateOf(false) }
+        Pill("查看不可用文件 · $missing 首") { show = true }
+        if (show) ScanIssues(null) { show = false }
+    }
     if (hidden.isEmpty()) return
     var expanded by rememberSaveable { mutableStateOf(false) }
     Pill("已隐藏  ${hidden.size} 首") { expanded = !expanded }
@@ -127,16 +138,32 @@ internal fun Session.HiddenTracks() {
         var query by rememberSaveable { mutableStateOf("") }
         Field(query,"搜索隐藏的歌曲",Modifier.fillMaxWidth()) { query = it }
         val matches = remember(hidden, query) {
-            hidden.asSequence().filter { it.song.title.contains(query, true) || it.song.artist.contains(query, true) }
-                .take(21).toList()
+            hidden.filter { it.song.title.contains(query, true) || it.song.artist.contains(query, true) }
         }
-        matches.take(20).forEach { row ->
+        if (matches.size > 1) Pill("恢复全部匹配项 · ${matches.size} 首", enabled = busy == 0) {
+            val keys = matches.mapTo(hashSetOf()) { it.song.key }
+            ask("恢复 ${keys.size} 首隐藏歌曲？", "仅取消这些歌曲的隐藏状态。缺失文件仍需单独找回。", "恢复") {
+                work("已恢复 ${keys.size} 首歌曲") { library.setHidden(keys, false) }
+            }
+        }
+        LocalRows(matches, query) { row ->
             Bar {
                 Line(row.song.title + "    " + row.song.artist, Modifier.weight(1f))
                 Pill("恢复") { work { library.hidden(row.song, false) } }
             }
         }
-        if (matches.size > 20) Caption("当前显示前 20 项，输入歌名或歌手筛选")
+    }
+}
+
+@Composable
+internal fun <T> LocalRows(rows: List<T>, query: String = "", render: @Composable (T) -> Unit) {
+    var page by rememberSaveable(query) { mutableIntStateOf(0) }
+    val current = page.coerceAtMost((rows.size - 1).coerceAtLeast(0) / 20)
+    rows.subList(current * 20, minOf(rows.size, current * 20 + 20)).forEach { render(it) }
+    if (rows.size > 20) Bar {
+        Pill("上一页", enabled = current > 0) { page = current - 1 }
+        Caption("${current + 1} / ${(rows.size + 19) / 20}")
+        Pill("下一页", enabled = (current + 1) * 20 < rows.size) { page = current + 1 }
     }
 }
 

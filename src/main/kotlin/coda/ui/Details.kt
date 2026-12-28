@@ -264,16 +264,19 @@ internal fun Session.Details() {
                     else Title(tabs[tab] ?: "热门单曲", Modifier.weight(1f), if (compactWindow) 19 else 22)
                     if (tab == "getArtistDetail" && (artistSongs.canScrollForward || artistSongs.canScrollBackward))
                         Arrows(artistSongs)
-                    if (tabs.size > 1) Choices("切换栏目", tabs.map { (id, label) ->
-                        label to {
-                            if (tab != id) {
-                                r.tab = id
-                                r.query = ""
-                                r.selected.clear()
-                                r.scroll.requestScrollToItem(0)
-                            }
+                    fun show(id: String) {
+                        if (tab != id) {
+                            r.tab = id
+                            r.query = ""
+                            r.selected.clear()
+                            r.scroll.requestScrollToItem(0)
                         }
-                    })
+                    }
+                    if (tabs.size > 1) {
+                        val selected = tabs.keys.indexOf(tab)
+                        if (LocalPageLayout.current.wide) Segments(tabs.values.toList(), selected) { show(tabs.keys.elementAt(it)) }
+                        else Choices("切换栏目", tabs.map { (id, label) -> label to { show(id) } }, selectedIndex = selected)
+                    }
                 }
             } else if (tabs.size > 1 || song != null && tabs.isNotEmpty())
                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(6.dp)) {
@@ -352,7 +355,13 @@ internal fun Session.SectionActions(source: Source, member: String = route.membe
                 else -> "分类"
             }
             Pill("$caption · " + r.filter.ifEmpty { "默认" }, R.FilterList) {
-                ask(caption, initial = r.filter) { r.filter = it }
+                if (member == "getHomeSongs" || member == "getListeningRank") {
+                    ask(caption, "使用当前插件提供的编号。留空恢复默认值。", initial = r.filter, hint = "输入数字编号") {
+                        val value = it.trim()
+                        if (value.isEmpty() || value.toIntOrNull() != null) r.filter = value
+                        else notify("请使用数字编号，已保留原有选择")
+                    }
+                } else ask(caption, initial = r.filter) { r.filter = it.trim() }
             }
             if (r.filter.isNotBlank()) Pill("重置") { r.filter = "" }
         }

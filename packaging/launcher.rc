@@ -1,6 +1,12 @@
 #include <windows.h>
 1 ICON "Coda.ico"
+#ifdef CODA_VM
+#define CODA_FILENAME "CodaVM.exe"
+1 RT_MANIFEST "virtual-machine.manifest"
+#else
+#define CODA_FILENAME "Coda.exe"
 1 RT_MANIFEST "launcher.manifest"
+#endif
 1 VERSIONINFO
 FILEVERSION CODA_NUMERIC
 PRODUCTVERSION CODA_NUMERIC
@@ -14,7 +20,7 @@ BEGIN
    VALUE "CompanyName", "FeoEarth"
    VALUE "FileDescription", "Coda"
    VALUE "FileVersion", CODA_VERSION
-   VALUE "OriginalFilename", "Coda.exe"
+   VALUE "OriginalFilename", CODA_FILENAME
    VALUE "ProductName", "Coda"
    VALUE "ProductVersion", CODA_VERSION
   END

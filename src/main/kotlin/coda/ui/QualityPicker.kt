@@ -408,7 +408,7 @@ internal fun Session.QualityPicker(p: Playback, dismiss: () -> Unit) {
                     for ((id,options) in groups) {
                         val key = group.name + ":" + id
                         item(key = key) {
-                            val open = expanded[key] ?: (group == QualityGroup.Local || groups.size == 1 && options.size <= 3)
+                            val open = expanded[key] ?: (group == QualityGroup.Local || group == QualityGroup.Original || groups.size == 1 && options.size <= 3)
                             SourceOptions(p,state,controller,options,best,preferred,busy,open,
                                 close = close,
                                 toggle = {
@@ -565,7 +565,7 @@ private fun TierRow(row: QualityOption, current: Boolean, best: Boolean, preferr
             }
         }
         if (best || current) Line(if (current) "使用中" else "最佳",size = 12,color = colors.secondary)
-        if (row.issue == null && (!current || original && result != null)) {
+        if (row.issue == null && (!current || original && result != null && tier != preferred)) {
             Pill(when {
                 current -> "设为期望"
                 failed != null -> "重试"

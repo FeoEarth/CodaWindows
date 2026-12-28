@@ -69,9 +69,26 @@ internal object PluginNetworkPolicy {
         }
     }
 
+    // Only the host may request interactive consent. HTTPS host patterns, trusted
+    // media CDNs and private address pins never authorize a new HTTP origin.
+    fun httpDecision(target: HttpUrl, grants: PluginGrants, media: Boolean, dynamic: Boolean = true): Boolean? {
+        val rule = grants.addresses.entry(target)
+        val explicit = if (media) rule?.audio else rule?.publicAccess
+        return when {
+            target.isHttps || "net" !in grants.permissions || grants.httpMode == HttpMode.Blocked -> false
+            media && "playback" in grants.deniedFeatures -> false
+            rule?.publicAccess == false || rule?.cleartext == false || rule?.localIp != null || explicit == false -> false
+            explicit == true && rule?.cleartext == true -> true
+            !dynamic || !SourceAddresses.domain(target.host) || SourceAddresses.localName(target.host) -> false
+            grants.httpMode == HttpMode.Public -> true
+            else -> null
+        }
+    }
+
     fun url(
         raw: String, allowed: (String) -> Boolean, exact: Set<String> = emptySet(),
         grants: PluginGrants? = null, media: Boolean = false, downgrade: Boolean = false,
+        dynamicHttp: Boolean = true, reviewHttp: ((HttpUrl) -> PluginGrants)? = null,
     ): HttpUrl {
         val target = parseNetworkAddress(raw) ?: run {
             if (raw.toHttpUrlOrNull()?.let { !SourceAddresses.validHost(it.host) } == true) denied()
@@ -79,15 +96,20 @@ internal object PluginNetworkPolicy {
         }
         val host = target.host
         if (grants != null && "net" !in grants.permissions) denied()
-        val rule = grants?.addresses?.entry(target)
         val literal = SourceAddresses.literal(host)
         if (SourceAddresses.localName(host) || literal != null && !SourceAddresses.publicAddress(literal)) denied()
+        if (!target.isHttps) {
+            if (grants == null || downgrade) denied()
+            val allowedHttp = httpDecision(target, grants, media, dynamicHttp)
+                ?: httpDecision(target, reviewHttp?.invoke(target) ?: denied(), media, dynamicHttp)
+            if (allowedHttp != true) denied()
+            return target
+        }
+        val rule = grants?.addresses?.entry(target)
         val explicit = if (media) rule?.audio else rule?.publicAccess
-        val cdn = media && grants?.dynamicMedia == true && target.isHttps && target.port == 443 && SourceAddresses.domain(host)
+        val cdn = media && grants?.dynamicMedia == true && target.port == 443 && SourceAddresses.domain(host)
         if (rule?.publicAccess == false || explicit == false ||
             explicit != true && !cdn && (!allowed(host) || literal != null && host !in exact)) denied()
-        // A host wildcard or a grant for the other use never implies HTTP consent.
-        if (!target.isHttps && (downgrade || rule?.cleartext != true || explicit != true)) denied()
         return target
     }
 

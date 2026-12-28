@@ -72,6 +72,19 @@ class HomeAndPlaylistTest {
         assertEquals(listOf("b", "e"), explore.page.entries.map { it.id })
     }
 
+    @Test fun cyclingPlaylistPagesDoNotAppendAgainOrAdvanceOffset() = runBlocking {
+        val request = Request()
+        val first = Results(entries = listOf(list("a")), more = true)
+        request.loadPage { first }
+        request.loadPage { Results(entries = listOf(list("b")), more = true) }
+        assertFailsWith<IllegalStateException> { request.loadPage { first } }
+        request.loadPage { offset ->
+            assertEquals(2, offset)
+            Results(entries = listOf(list("c")))
+        }
+        assertEquals(listOf("a", "b", "c"), request.page.entries.map { it.id })
+    }
+
     @Test fun directPlaylistPlaybackPreservesRepeatedSlotsInTheReturnedOrder() = runBlocking {
         val pages = EntryPages(list("a"))
         val first = Song("p","37","第三十七首",accountId = "me")

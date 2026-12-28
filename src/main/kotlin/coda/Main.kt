@@ -143,8 +143,13 @@ internal fun showWindow(client: Client, system: WindowsSystem, events: Channel<D
             width = bounds.width.dp, height = bounds.height.dp
         )
         fun dismiss() {
-            if (system.trayAvailable && prefs.getBoolean("minimizeToTray",true)) visible = false
-            else exitApplication()
+            if (system.trayAvailable && prefs.getBoolean("minimizeToTray",true)) {
+                visible = false
+                if (!prefs.getBoolean("trayHintShown", false)) {
+                    system.notify("Coda 已收起到系统托盘", "点击托盘图标可返回，右键菜单可完全退出。")
+                    prefs.putBoolean("trayHintShown", true)
+                }
+            } else exitApplication()
         }
         BackgroundPlayback(client, log, !visible || state.isMinimized)
         Window(onCloseRequest = ::dismiss, title = "Coda", state = state, visible = visible,
@@ -154,9 +159,11 @@ internal fun showWindow(client: Client, system: WindowsSystem, events: Channel<D
             onPreviewKeyEvent = { event ->
                 if (ModalGate.active) ModalGate.handle(event) else sessions.values.firstOrNull { it.app === client && it.terms && it.onboarded }
                     ?.handleKey(event) == true
+            }, onKeyEvent = { event ->
+                sessions.values.firstOrNull { it.app === client && it.terms && it.onboarded }?.unhandledSpace(event) == true
             }) {
             TrackMainBounds(window,prefs,saved)
-            CodaApp(client,window)
+            CodaApp(client,window) { events.trySend(DesktopEvent.Command("show")) }
             val session = sessions[window]
             val playerVisible = session?.full == true
             val dark = playerVisible || when (session?.theme ?: prefs.getInt("ui.theme",0)) {

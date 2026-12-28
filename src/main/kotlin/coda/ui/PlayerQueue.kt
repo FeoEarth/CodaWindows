@@ -4,7 +4,9 @@
 package coda.ui
 
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
@@ -19,7 +21,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
@@ -47,6 +51,19 @@ internal fun Playback.queueMoveValid(live: Playback, from: Int, to: Int, section
 
 // Keep pixel movement on the dragged row's graphics layer. The other rows
 // only need to react when the pointer crosses another slot's midpoint.
+internal fun queueEdgeSpeed(pointer: Float, height: Int, stride: Int): Float {
+    if (!pointer.isFinite() || height <= 0 || stride <= 0) return 0f
+    val edge = minOf(stride * .85f, height / 3f)
+    val direction = when {
+        pointer < edge -> (pointer - edge) / edge
+        pointer > height - edge -> (pointer - height + edge) / edge
+        else -> 0f
+    }
+    return direction.coerceIn(-1f, 1f) * stride * 8f
+}
+
+internal class DragHandle(val pointer: PointerId, val time: Long, val index: Int, val range: IntRange)
+
 internal class QueueDrag {
     var source by mutableIntStateOf(-1)
         private set
@@ -55,7 +72,43 @@ internal class QueueDrag {
     var distance by mutableFloatStateOf(0f)
         private set
 
+    var handle: DragHandle? = null
     private var travel = 0f
+    private var initialTop = 0f
+    private var scrolled by mutableFloatStateOf(0f)
+    private var pointer = 0f
+    private var stride = 0
+    private var range = IntRange.EMPTY
+    val top get() = initialTop + distance - scrolled
+
+    fun start(index: Int, section: IntRange, step: Int, y: Float, rowTop: Int) {
+        clear()
+        range = section
+        stride = step
+        pointer = y
+        initialTop = rowTop.toFloat()
+        update(index, section, step, 0f)
+    }
+
+    fun move(y: Float) {
+        if (!y.isFinite() || source < 0) return
+        update(source, range, stride, y - pointer)
+        pointer = y
+    }
+
+    fun scroll(consumed: Float) {
+        if (!consumed.isFinite() || source < 0) return
+        scrolled += consumed
+        update(source, range, stride, consumed)
+    }
+
+    fun scrollSpeed(height: Int): Float {
+        if (source < 0) return 0f
+        val speed = queueEdgeSpeed(pointer, height, stride)
+        if (speed < 0 && destination == range.first && top >= 0) return 0f
+        if (speed > 0 && destination == range.last && top + stride <= height) return 0f
+        return speed
+    }
 
     fun update(index: Int, range: IntRange, stride: Int, delta: Float) {
         if (index !in range || stride <= 0 || !delta.isFinite()) return
@@ -75,6 +128,8 @@ internal class QueueDrag {
         source = -1
         destination = -1
         distance = 0f
+        handle = null
+        scrolled = 0f
         travel = 0f
     }
 }
@@ -114,10 +169,19 @@ internal fun Session.QueueBody(inline: Boolean = false) {
     val p = layout.collectAsState(player.state.value).value
     val sections = remember(p.queue, p.currentId) { QueueSections(p.queue, p.currentId) }
     val index = sections.current
-    var showHistory by remember(p.currentId) { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
     val history = showHistory && index > 0
-    val state = key(p.currentId) { rememberLazyListState() }
-    val past = key(p.currentId) { rememberLazyListState() }
+    val state = rememberLazyListState()
+    val past = rememberLazyListState()
+    var anchor by remember { mutableStateOf(p.currentId) }
+    LaunchedEffect(p.currentId, p.queue) {
+        if (anchor != null && p.queue.none { it.id == anchor }) {
+            showHistory = false
+            state.scrollToItem(0)
+            past.scrollToItem(0)
+        }
+        anchor = p.currentId
+    }
     val list = if (inline && history) past else state
     val devices = handoffDevices()
     val drag = remember(p.queue, p.currentId, inline, history) { QueueDrag() }
@@ -158,7 +222,7 @@ internal fun Session.QueueBody(inline: Boolean = false) {
             Box(Modifier.fillMaxSize(), Alignment.Center) {
                 Line("没有待播歌曲", size = 14, color = Color.White.copy(.55f))
             }
-        } else Feed(list, if (inline) 0 else 2, 8) {
+        } else QueueViewport(p, list, inline, drag) {
             if (!inline || !history) devices.forEach { (id, label) ->
                 item(key = "handoff" to id) { HandoffRow(id, label) }
             }
@@ -196,6 +260,73 @@ internal fun Session.QueueBody(inline: Boolean = false) {
     }
 }
 
+// The originating row can leave the composition during edge scrolling.
+@Composable
+private fun Session.QueueViewport(
+    p: Playback, list: LazyListState, inline: Boolean, drag: QueueDrag, rows: LazyListScope.() -> Unit,
+) {
+    val focused = LocalWindowInfo.current.isWindowFocused
+    val source = drag.source
+    LaunchedEffect(drag, source, list) {
+        if (source < 0) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (drag.source == source) {
+            val now = withFrameNanos { it }
+            val speed = drag.scrollSpeed(list.layoutInfo.viewportSize.height)
+            val seconds = (now - last).coerceIn(0L, 40_000_000L) / 1_000_000_000f
+            last = now
+            if (speed != 0f) drag.scroll(list.scrollBy(speed * seconds))
+        }
+    }
+    Box(Modifier.fillMaxSize().clipToBounds().pointerInput(drag, list, focused) {
+        if (!focused) return@pointerInput
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val handle = drag.handle
+            drag.handle = null
+            if (handle == null || handle.pointer != down.id || handle.time != down.uptimeMillis || down.isConsumed) return@awaitEachGesture
+            val layout = list.layoutInfo
+            val row = p.queue[handle.index]
+            val item = layout.visibleItemsInfo.find { it.key == row.id } ?: return@awaitEachGesture
+            down.consume()
+            drag.start(handle.index, handle.range, item.size, down.position.y, item.offset - layout.viewportStartOffset)
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.singleOrNull()?.takeIf { it.id == down.id && !it.isConsumed } ?: break
+                    drag.move(change.position.y)
+                    change.consume()
+                    if (!change.pressed) {
+                        val target = drag.destination
+                        if (event.type == PointerEventType.Release &&
+                            p.queueMoveValid(player.state.value, handle.index, target, handle.range)) {
+                            player.editQueue(p, QueueEdit.Move(row.id, target))
+                        }
+                        break
+                    }
+                }
+            } finally { drag.clear() }
+        }
+    }) {
+        Feed(list, if (inline) 0 else 2, 8, content = rows)
+        if (source >= 0) {
+            val song = p.queue[source].song
+            val height = if (inline) 62.dp else 52.dp
+            Row(Modifier.offset {
+                val bottom = (list.layoutInfo.viewportSize.height - height.roundToPx()).coerceAtLeast(0)
+                IntOffset(0, drag.top.roundToInt().coerceIn(0, bottom))
+            }.fillMaxWidth()
+                .height(height).clip(small).background(colors.surfaceVariant)
+                .padding(horizontal = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                Cover(song, Modifier.size(36.dp), thumbnail = 36.dp)
+                Line(song.title, Modifier.weight(1f), color = colors.onSurfaceVariant)
+                Caption("第 ${drag.destination + 1} 首")
+                Icon(R.DragHandle, null, Modifier.size(20.dp), colors.onSurfaceVariant)
+            }
+        }
+    }
+}
+
 @Composable
 private fun Session.QueueRow(p: Playback, i: Int, index: Int, range: IntRange, inline: Boolean, drag: QueueDrag) {
     val row = p.queue[i]
@@ -221,10 +352,12 @@ private fun Session.QueueRow(p: Playback, i: Int, index: Int, range: IntRange, i
         }
         if (i < p.queue.lastIndex) add("移至末尾" to { transfer(p.queue.lastIndex) })
         add("从队列移除" to ::remove)
+        addAll(actions(row.song, rowContext = false))
     }
-    Row(Modifier.height(height).fillMaxWidth().zIndex(if (dragging) 1f else 0f)
+    Row(Modifier.height(height).fillMaxWidth()
         .graphicsLayer {
-            translationY = if (dragging) drag.distance else (shift?.value ?: 0f) * size.height
+            alpha = if (dragging) 0f else 1f
+            translationY = (shift?.value ?: 0f) * size.height
         }.clip(small)
         .hoverable(hover).onFocusChanged { focused = it.hasFocus }.focusGroup()
         .background(if (dragging) colors.surfaceVariant else if (over) colors.onSurface.copy(.06f) else Color.Transparent)
@@ -292,17 +425,11 @@ private fun Session.QueueRow(p: Playback, i: Int, index: Int, range: IntRange, i
         }
         if (!active && (inline || showActions) && range.first < range.last) {
             Icon(R.DragHandle, "拖动调整顺序", Modifier.size(30.dp).then(hand)
-                .pointerInput(drag, i, range, height) {
-                    try {
-                        detectDragGestures(onDragCancel = drag::clear, onDragEnd = {
-                            if (drag.source == i) move(drag.destination)
-                            drag.clear()
-                        }) { change, delta ->
-                            change.consume()
-                            drag.update(i, range, height.roundToPx(), delta.y)
-                        }
-                    } finally {
-                        if (drag.source == i) drag.clear()
+                .pointerInput(drag, i, range) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                        if (down.type != PointerType.Mouse || currentEvent.buttons.isPrimaryPressed)
+                            drag.handle = DragHandle(down.id, down.uptimeMillis, i, range)
                     }
                 }.padding(5.dp), if (inline) Color.White.copy(.55f) else colors.onSurfaceVariant)
         }

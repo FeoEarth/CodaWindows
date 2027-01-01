@@ -32,11 +32,10 @@ private const val AMLL = "https://api.beta.amllhub.bikonoo.com/api/v1/lyrics/"
 
 private object AmllTransport {
     private val client by lazy {
-        okhttp3.OkHttpClient.Builder()
-            .connectionPool(coda.network.publicHttpClient.connectionPool)
-            .dispatcher(coda.network.publicHttpClient.dispatcher)
+        coda.network.publicHttpClient.newBuilder()
             .followRedirects(false).followSslRedirects(false)
             .cookieJar(CookieJar.NO_COOKIES).retryOnConnectionFailure(false).build()
+            .let { coda.system.MusicHttp(it) }
     }
 
     suspend fun get(base: String, path: String): ByteArray? = suspendCancellableCoroutine { continuation ->

@@ -1823,6 +1823,55 @@ class PlaybackTest {
         }
     }
 
+    @Test fun repeatAfterSeekReplacesAnAlreadyDecodedNextSong() {
+        val audio = Audio()
+        player(audio).use { d ->
+            val first = tone("repeat-first")
+            val other = tone("repeat-next")
+            d.play(listOf(first, other))
+            waitFor("next song ready") { d.standbyReady }
+            val slot = d.state.value.currentId
+            d.repeat(Repeat.ONE)
+            d.seek(3200)
+            waitFor("repeat ready") { d.state.value.positionMs >= 3200 && d.standbyReady }
+            audio.step.set(960)
+            waitFor("same song restarted") { d.state.value.positionMs in 10..1500 }
+            assertEquals(slot, d.state.value.currentId)
+            assertEquals(first, d.state.value.song)
+            d.next()
+            waitFor("explicit Next still works") { d.state.value.song == other }
+        }
+    }
+
+    @Test fun repeatAfterSeekDoesNotSkipWhenTransferFailsAfterTheLastSample() {
+        val audio = Audio()
+        val file = tone("end", 2400)
+        val first = file.copy(sourceId = "catalog", path = null)
+        val problem = object : StreamLease {
+            override val problem = StreamProblem.Incomplete
+            override fun close() = Unit
+        }
+        val source = Resolver { song, _, refresh ->
+            if (song == first) {
+                check(!refresh) { "Cannot renew beyond the last frame" }
+                Stream(file.path!!, provider = "catalog", hold = { problem })
+            } else Stream(song.path!!)
+        }
+        player(audio, source).use { d ->
+            d.play(listOf(first, tone("other")))
+            waitFor { audio.active.get() }
+            val slot = d.state.value.currentId
+            d.repeat(Repeat.ONE)
+            d.seek(1400)
+            waitFor { d.state.value.positionMs >= 1400 && audio.active.get() }
+            audio.step.set(960)
+            waitFor("wrap to zero") { d.state.value.positionMs in 5..1000 || d.state.value.song != first }
+            assertEquals(slot, d.state.value.currentId)
+            assertTrue(d.state.value.playing)
+            assertNull(d.state.value.error)
+        }
+    }
+
     @Test fun seekCancelsBothDecksAndSingleRepeatSuppressesMix() {
         val audio = Audio()
         player(audio).use { d ->

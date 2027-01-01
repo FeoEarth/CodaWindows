@@ -13,7 +13,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.automirrored.rounded.*
@@ -328,10 +327,6 @@ private fun Session.Transport(p: Playback, order: Boolean, hit: Int, size: Int, 
     }
     if (previous) Glyph(R.FastRewind, "上一首  " + commands.label(Command.Previous), enabled = enabled && p.radioSource == null, size = size, hit = hit) { player.previous() }
     Box(contentAlignment = Alignment.Center) {
-        val scene = LocalChromeGlass.current
-        if (enabled && scene.tier != GlassTier.Off) {
-            GlassFace(Modifier.size((hit - 4).coerceAtLeast(1).dp).graphicsLayer(), scene, GlassRole.Control, CircleShape)
-        }
         val retry = !p.playing && p.error != null
         val label = when { retry -> "重试播放"; p.playing -> "暂停"; else -> "播放" }
         Glyph(when { retry -> R.Refresh; p.playing -> R.Pause; else -> R.PlayArrow },
@@ -626,13 +621,7 @@ private fun Session.PlayerSurface() {
                 val backdrop = graphics.glass.playerBackground && !releaseHiddenUi
                 val dynamic = backdrop && song != null && artwork.picture != null && p.playing && !p.loading &&
                     graphics.quality.fps > 0 && graphics.quality != FluidQuality.High
-                // Only high quality takes a second view of the fluid layer. The
-                // lyrics, cover, transport and playback clock are never in it.
-                val tier = LocalGlassTier.current
-                val useCover = backdrop && song != null && artwork.picture != null
-                val busy = tier == GlassTier.Full && frames.glassBudget.busy
-                val glass = rememberGlassScene(tier.player(useCover, busy))
-                Box(Modifier.matchParentSize().glassSource(glass, playerCaption)) {
+                Box(Modifier.matchParentSize()) {
                     if (backdrop && song != null) FluidBackground(song, artwork, darkArtwork, frames)
                     else StaticPlayerBackground()
                 }
@@ -644,7 +633,7 @@ private fun Session.PlayerSurface() {
                     Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(if (highContrast) .30f else .15f))))
                 val clock = if (dynamic) frames.sample else null
                 CompositionLocalProvider(LocalBottomClearance provides 0.dp, LocalPlayerFrame provides clock,
-                    LocalChromeGlass provides glass) {
+                    LocalChromeGlass provides NoGlass) {
                     // Keep in-progress favorites and list positions across the layout change.
                     val content = remember {
                         movableContentOf<Playback, Boolean> { state, wide -> PlaybackPanel(state, wide) }
@@ -767,12 +756,12 @@ internal fun PanelButton(icon: ImageVector, label: String, selected: Boolean, en
     Box(Modifier.size(side.dp).graphicsLayer { alpha = .65f + .35f * emphasis }
         .semantics { this.selected = selected }, Alignment.Center) {
         val shape = RoundedCornerShape(11.dp)
-        val rim = if (LocalGlassTier.current != GlassTier.Off) Modifier.glassEdge(shape, dark = true, raised = false) else Modifier
         Spacer(Modifier.size((side - 6).dp).graphicsLayer {
             alpha = emphasis
             scaleX = .86f + .14f * emphasis
             scaleY = scaleX
-        }.background(Color.White.copy(.16f), shape).then(rim))
+        }.background(Color.White.copy(.18f), shape)
+            .border(.5.dp, Color.White.copy(.14f), shape))
         Glyph(icon, label, enabled = enabled, hit = side, size = 20, onClick = click)
     }
 }
@@ -876,9 +865,9 @@ private fun Session.SidePlayerPanel(width: Dp, close: () -> Unit, body: @Composa
         Box(Modifier.fillMaxSize().padding(bottom = bottom)) {
             // Do not paint a modal scrim or a window-sized hover/focus target.
             Box(Modifier.fillMaxSize().pointerInput(close) { detectTapGestures { close() } })
-            Surface(Modifier.align(Alignment.CenterEnd).padding(top = chrome.top + 6.dp, end = 16.dp)
-                .fillMaxHeight().width(width),shape = round, shadowElevation = 10.dp,
-                border = BorderStroke(1.dp,colors.outlineVariant.copy(.55f))) {
+            FloatingPanel(Modifier.align(Alignment.CenterEnd).padding(top = chrome.top + 6.dp, end = 16.dp)
+                .fillMaxHeight().width(width).presentLayer(), radius = 20.dp, elevation = 12.dp,
+                scene = LocalChromeGlass.current, role = GlassRole.Panel) {
                 CompositionLocalProvider(LocalBottomClearance provides 8.dp) { body() }
             }
         }

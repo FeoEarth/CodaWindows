@@ -18,6 +18,8 @@ class PreferencesParityTest {
         for (term in listOf("界面缩放", "字体大小", "DPI", "界面字号")) assertEquals(listOf(Page.Appearance), pages(term))
         assertEquals(listOf(Page.CustomSources, Page.Plugins), pages("http"))
         assertEquals(listOf(Page.Network), pages("系统代理"))
+        for (term in listOf("手动代理", "代理地址", "SOCKS5")) assertEquals(listOf(Page.Network), pages(term))
+        assertEquals(listOf(Page.Sync), pages("iPhone"))
         assertEquals(listOf(Page.Network), pages("proxy"))
         assertEquals(listOf(Page.Network), pages("直连"))
         assertEquals(listOf(Page.Shortcuts, Page.System), pages("热键"))

@@ -1,6 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package coda.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.*
 import coda.core.*
 import coda.lyrics.*
@@ -8,6 +24,7 @@ import org.junit.Test
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.skia.Bitmap
 
 class LyricViewportTest {
     @Test fun staggeredSpringUsesMeasuredGapsAndFinishesBeforeTheFollowingLine() {
@@ -80,6 +97,51 @@ class LyricViewportTest {
         assertEquals(0f, lyricBlurAt(5, focused = false, browsing = true), 0f)
         assertEquals(.65f, lyricBlurAt(-1, false, false), 0f)
         assertEquals(3.5f, lyricBlurAt(9, false, false), 0f)
+        assertEquals(0f, lyricRowBlur(4, focused = false, browsing = false, enabled = false, software = false), 0f)
+        assertEquals(0f, lyricRowBlur(4, focused = false, browsing = true, enabled = true, software = false), 0f)
+        assertEquals(2.6f, lyricRowBlur(4, focused = false, browsing = false, enabled = true, software = false), .0001f)
+        assertEquals(1.3f, lyricRowBlur(4, focused = false, browsing = false, enabled = true, software = true), .0001f)
+        assertEquals(0, lyricBlurStep(0f))
+        assertEquals(0, lyricBlurStep(.04f))
+        assertEquals(1, lyricBlurStep(.05f))
+        assertEquals(7, lyricBlurStep(.65f))
+        assertEquals(35, lyricBlurStep(3.5f))
+    }
+
+    @Test fun lyricBlurTransitionsSmoothlyThroughIntermediateStepsWithoutRecomposition() = withHeadlessGraphics {
+        var browsing by mutableStateOf(false)
+        val steps = mutableListOf<Int>()
+        val cache = HashMap<Int, BlurEffect>()
+        val window = ImageComposeScene(width = 64, height = 64) {
+            val target = lyricRowBlur(distance = 4, focused = false, browsing = browsing, enabled = true, software = false)
+            val blur = animateFloatAsState(target, tween(220, easing = FastOutSlowInEasing), visibilityThreshold = .05f)
+            Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(20.dp).graphicsLayer {
+                    val step = lyricBlurStep(blur.value)
+                    steps += step
+                    renderEffect = if (step > 0) {
+                        val px = (step * .1f).dp.toPx()
+                        cache.getOrPut(step) { BlurEffect(px, px, TileMode.Clamp) }
+                    } else null
+                }.background(Color.White))
+            }
+        }
+        try {
+            window.render(0L).close()
+            browsing = true
+            var time = 16_000_000L
+            repeat(20) {
+                window.render(time).use { image ->
+                    Bitmap.makeFromImage(image).use { pixels ->
+                        assertTrue(Color(pixels.getColor(32, 32)).red > .5f)
+                    }
+                }
+                time += 16_000_000L
+            }
+            assertTrue("Expected intermediate blur steps during fade-out: $steps", steps.any { it in 1..25 })
+            assertEquals(0, steps.last())
+            assertTrue(cache.size <= 35)
+        } finally { window.close() }
     }
 
     @Test fun alignTheMeasuredRowIncludingAnnotationsAndFirstAndLastPadding() {

@@ -10,12 +10,19 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.5/Coda-0.1.5-windows-x64-installer.exe">下载 0.1.5 安装版</a></strong>
-  · <a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.5/Coda-0.1.5-windows-x64.zip">免安装 ZIP</a>
+  <strong><a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.6/Coda-0.1.6-windows-x64-installer.exe">下载 0.1.6 安装版</a></strong>
+  · <a href="https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.6/Coda-0.1.6-windows-x64.zip">免安装 ZIP</a>
   · <a href="https://github.com/FeoEarth/CodaWindows/releases/latest">最新版本</a>
   · <a href="PRIVACY.md">隐私说明</a>
   · <a href="https://github.com/FeoEarth/CodaWindows/issues">反馈问题</a>
 </p>
+
+## 0.1.6 更新
+
+- **歌词与液态玻璃**　自动滚动歌词时保持景深模糊，并平滑过渡模糊变化，修复滚动结束后突然闪烁的问题（[#5](https://github.com/FeoEarth/CodaWindows/issues/5)）。平衡全界面液态玻璃效果，补齐侧栏、菜单、气泡和通知条材质，GPU 渲染滚动时保持光学效果稳定。
+- **代理与 TUN 兼容**　在「设置 → 播放与网络」支持「跟随系统」「直连」和「手动代理」（HTTP / SOCKS5，[#7](https://github.com/FeoEarth/CodaWindows/issues/7)）。统一覆盖插件、LX、封面、音频、下载、插件包、更新和 AMLL 歌词请求，兼容代理端解析域名与 TUN Fake-IP。
+- **歌单与播放**　本地和在线歌单、喜欢、专辑页新增「定位当前播放」（[#10](https://github.com/FeoEarth/CodaWindows/issues/10)），歌单封面流随切歌自动跟随当前曲目（[#9](https://github.com/FeoEarth/CodaWindows/issues/9)）。修复单曲循环拖动进度后曲尾迟到错误导致跳过或重试的问题（[#11](https://github.com/FeoEarth/CodaWindows/issues/11)）。
+- **与 iPhone 交换数据**　兼容 iPhone 单账号剪贴板与插件状态变更，支持通过接力队列向 iPhone 发送歌单或将对方队列存为本地歌单（[#8](https://github.com/FeoEarth/CodaWindows/issues/8)）。
 
 ## 0.1.5 更新
 
@@ -51,10 +58,10 @@
 | 安装版 | 运行安装程序，选择安装位置和快捷方式 | 从托盘退出后运行新安装包，或在应用内更新 |
 | 免安装版 | 将 ZIP 完整解压到新文件夹，打开 `Coda.exe` | 退出后解压到另一个空文件夹，确认可用后再清理旧目录 |
 
-两版共用当前 Windows 用户的音乐库和设置。升级前建议备份重要数据。**当前安装包未使用 Authenticode 签名**，Windows 可能显示“未知发布者”。请从本仓库下载，用 PowerShell 对照 [SHA256SUMS](https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.5/SHA256SUMS) 核对对应文件的 SHA-256。
+两版共用当前 Windows 用户的音乐库和设置。升级前建议备份重要数据。**当前安装包未使用 Authenticode 签名**，Windows 可能显示“未知发布者”。请从本仓库下载，用 PowerShell 对照 [SHA256SUMS](https://github.com/FeoEarth/CodaWindows/releases/download/v0.1.6/SHA256SUMS) 核对对应文件的 SHA-256。
 
 ```powershell
-Get-FileHash .\Coda-0.1.5-windows-x64-installer.exe -Algorithm SHA256
+Get-FileHash .\Coda-0.1.6-windows-x64-installer.exe -Algorithm SHA256
 ```
 
 ## 快速上手

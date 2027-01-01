@@ -223,6 +223,13 @@ internal class Deck(
             measured else declared
     }
     val format get() = input?.label ?: source?.format.orEmpty()
+    // Only drained audio can establish completion. Seeking to the end or
+    // failing before the first sample must not turn into a retry loop.
+    val reachedMeasuredEnd: Boolean get() {
+        val end = input?.durationMs ?: return false
+        return end > 0 && position > start && abs(end - position) <= DURATION_TOLERANCE_MS
+    }
+
     val position get() = raw?.let { start + it.elapsedMs } ?: (cursor * 1000 / RATE).toLong()
     // Markers stay on the renderer thread. Owning them here means a new
     // track cannot retain the previous track or its stream.

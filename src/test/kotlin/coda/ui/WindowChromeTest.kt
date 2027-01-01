@@ -100,6 +100,9 @@ class WindowChromeTest {
             val spinner = if (width >= 360) 25.dp else 0.dp
             val gap = width.dp - chrome.side - account - 16.dp - spinner - actions - chrome.toolbarEnd
             assertTrue(gap >= 10.dp, "width=$width gap=$gap")
+            val playlistActions = (3 * chrome.playlistHit + if (chrome.compact) 0 else 36).dp
+            val playlistGap = width.dp - chrome.side - 36.dp - 16.dp - spinner - playlistActions - chrome.toolbarEnd
+            assertTrue(playlistGap >= 10.dp, "playlist width=$width gap=$playlistGap")
             val external = WindowChrome(width.dp, 640.dp, false)
             assertEquals(external.side, external.toolbarEnd)
         }

@@ -33,7 +33,7 @@ internal class Client(
     private val data: File, bin: Path, private val system: WindowsSystem, override val log: Diagnostics,
     private val host: PluginHost, private val exit: () -> Unit, awaitRenderer: () -> Unit = {},
 ) : Desktop, AutoCloseable {
-    override val preferences = desktopPreferences.also { MusicProxy.enabled = it.getBoolean(MusicProxy.PREFERENCE, true) }
+    override val preferences = desktopPreferences.also(MusicProxy::configure)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO +
         CoroutineExceptionHandler { _, error -> log.event("background.failure",error) })
     private val updatesDelegate = lazy { coda.update.UpdateStore(preferences, log) }
@@ -82,7 +82,7 @@ internal class Client(
         { library.offline(it) != null },storagePaths)
     private val settingsListener = PreferenceChangeListener { event ->
         if (event.key == "artwork.anonymousDisplay") artworkGeneration.update { it + 1 }
-        if (event.key == MusicProxy.PREFERENCE) MusicProxy.enabled = preferences.getBoolean(MusicProxy.PREFERENCE, true)
+        if (event.key == MusicProxy.PREFERENCE) MusicProxy.configure(preferences)
         // Never serialize preference keys or values. Some keys include track IDs or account data.
         val group = when (event.key) {
             "audioQuality", "audioQualityMetered", "playbackSourceMode", "sourceOrder", "preferSpatialAudio", LX_RACE_PREFERENCE -> "audio"

@@ -65,6 +65,38 @@ class InteropTest {
         }
     }
 
+    @Test fun playlistUsesSwiftQueueWithoutChangingThePlayerOrPublishingPrivateTracks() = runBlocking<Unit> {
+        library("win").use { win ->
+            win.activeAccounts = { mapOf("netease" to "65241") }
+            win.sync(root.toString())
+            val list = win.createPlaylist("分享")
+            val tracks = listOf(Song("netease","41","one"), Song("demo","42","two"))
+            win.add(list, tracks)
+            val destination = win.accountDestination()
+            val selected = win.state.value.playlists.single()
+            assertFails { win.sharePlaylist(selected, "changed") }
+            win.sharePlaylist(selected, destination)
+            assertNull(win.playback())
+            val own = JSONObject(Files.readString(root.resolve("win/device.json"))).getString("device")
+            val file = root.resolve("Coda/Devices/$own/playback.json")
+            val pointer = Files.readString(file)
+            val payload = JSONObject(pointer).getJSONObject("payload")
+            assertEquals(65241, payload.getInt("accountID"))
+            assertFalse(payload.has("androidAccountBinding"))
+            library("peer").use { peer ->
+                peer.activeAccounts = win.activeAccounts
+                peer.sync(root.resolve("Coda").toString())
+                assertEquals(tracks.map { it.key }, peer.receive(own).queue.map { it.song.key })
+            }
+            win.add(list, listOf(Song("local","43","private",path = "hidden")))
+            assertFails { win.sharePlaylist(selected, destination) }
+            assertFails { win.sharePlaylist(win.state.value.playlists.single(), destination) }
+            assertEquals(pointer, Files.readString(file))
+            win.syncDomain("playback", false)
+            assertFails { win.sharePlaylist(win.state.value.playlists.single(), destination) }
+        }
+    }
+
     @Test fun swiftPreferencesAndConcurrentEdits() = runBlocking<Unit> {
         val folder = Files.createDirectories(root.resolve("Coda/Devices/$id"))
         val incoming = JSONObject(fixture("offer"))
@@ -122,6 +154,32 @@ class InteropTest {
         val decoded = ListeningSnapshotCodec.decode(fixture, device, uuid())
         val encoded = ListeningSnapshotCodec.encode(device, decoded.name, 0, decoded.events.asSequence())
         assertTrue(encoded.getJSONArray("events").similar(fixture.getJSONArray("events")))
+    }
+
+    @Test fun swiftPluginSwitchEditIsReviewableEvenWhenThePackageIsAlreadyInstalled() = runBlocking<Unit> {
+        val digest = "b".repeat(64)
+        val pkg = JSONObject("""{"version":"1.0.0","approved":true,"states":{"demo":"enabled"},"origin":{"file":{"_0":"demo.zip"}}}""")
+            .put("digest", digest)
+        val value = JSONObject().put("package", pkg)
+        library("win").use { win ->
+            win.syncPackages = { mapOf("demo" to value) }
+            win.packageEnvelope = { _, _ -> JSONObject().put("main.js", "YQ==") }
+            win.syncDomain("packages", true)
+            win.sync(root.toString())
+            val incoming = JSONObject(fixture("offer"))
+            val remote = JSONObject(value.toString())
+            remote.getJSONObject("package").getJSONObject("states").put("demo", "matchOnly")
+            val edit = JSONObject().put("revision", incoming.getJSONObject("revision")).put("value", remote)
+            incoming.put("payload", JSONObject().put("entries", JSONObject().put("demo", edit)))
+            val folder = Files.createDirectories(root.resolve("Coda/Devices/$id"))
+            Files.writeString(folder.resolve("plugins.json"), incoming.toString())
+            win.sync(root.toString())
+            assertTrue(win.sharedPlugins.value.single().value.similar(remote))
+            assertEquals("enabled", pkg.getJSONObject("states").getString("demo"))
+            win.syncPackages = { mapOf("demo" to remote) }
+            win.sync(root.toString())
+            assertTrue(win.sharedPlugins.value.isEmpty())
+        }
     }
 
     @Test fun sharedPluginEnvelopeRequiresExplicitReview() = runBlocking<Unit> {

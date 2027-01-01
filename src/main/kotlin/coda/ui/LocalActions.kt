@@ -171,7 +171,7 @@ internal fun <T> LocalRows(rows: List<T>, query: String = "", render: @Composabl
 internal fun Session.SyncDomains() {
     val state by library.snapshots.collectAsState()
     val profiles by library.deviceProfiles.collectAsState()
-    for ((key, label) in listOf("preferences" to "音质与歌词偏好", "library" to "收藏与歌单",
+    for ((key, label) in listOf("preferences" to "音质与歌词偏好", "library" to "收藏与本地歌单（Windows 之间）",
         "listening" to "听歌记录", "playback" to "播放接力", "profiles" to "账户提示（来源和昵称，不含凭据）")) {
         Toggle(label, key !in state.disabled) { enabled ->
             if (key == "profiles" && enabled) {

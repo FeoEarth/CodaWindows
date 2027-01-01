@@ -34,16 +34,44 @@ internal object LoginTransfer {
         }
     }
 
+    // Rich-text clipboard transfers may replace indentation with non-breaking spaces.
+    // Never normalize characters inside names or credentials.
+    private fun clipboardJson(input: String): String {
+        val text = input.removePrefix("\uFEFF")
+        if ('\u00a0' !in text && '\u202f' !in text) return text
+        var quoted = false
+        var escaped = false
+        return buildString(text.length) {
+            for (c in text) {
+                if (!escaped && c == '"') quoted = !quoted
+                escaped = quoted && !escaped && c == '\\'
+                append(if (!quoted && (c == '\u00a0' || c == '\u202f')) ' ' else c)
+            }
+        }
+    }
+
     fun decode(text: String): Document = try {
         require(text.length <= LIMIT && text.toByteArray().size <= LIMIT)
-        val doc = JSONObject(text, JSONParserConfiguration().withStrictMode().withMaxNestingDepth(4))
-        require(doc.opt("format") == "coda-login" && doc.opt("version") == 1)
-        val rows = doc.getJSONArray("accounts")
+        val json = clipboardJson(text)
+        val config = JSONParserConfiguration().withStrictMode().withMaxNestingDepth(4)
+        val doc = if (json.trimStart().startsWith("[")) null else JSONObject(json, config)
+        val envelope = doc != null && (doc.has("format") || doc.has("version") || doc.has("accounts"))
+        val rows = when {
+            doc == null -> JSONArray(json, config)
+            envelope -> {
+                require(doc.opt("format") == "coda-login" && doc.opt("version") == 1)
+                doc.getJSONArray("accounts")
+            }
+            else -> JSONArray().put(doc)
+        }
         require(rows.length() in 1..100)
         val fields = mutableMapOf<String, JSONObject>()
         val accounts = List(rows.length()) { n ->
             val row = rows.getJSONObject(n)
-            val key = row.getString("id")
+            // Swift MusicAccount includes id, SyncedAccount derives it from provider and userID.
+            require(!row.has("format") && !row.has("version") && !row.has("accounts"))
+            val key = if (envelope || row.has("id")) row.getString("id")
+                else row.getString("provider") + ":" + row.getString("userID")
             val account = SyncedAccountCodec.decode(key, row)
             if (!row.isNull("membership")) {
                 val member = row.getJSONObject("membership")

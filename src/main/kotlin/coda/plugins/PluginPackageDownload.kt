@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package coda.plugins
 
-import coda.network.publicHttpClient
-import coda.system.githubDownloadProxy
+import coda.system.musicHttp
 import okhttp3.Call
 import okhttp3.Request
 import java.io.EOFException
@@ -111,18 +110,6 @@ internal fun pluginRequest(address: URI, fresh: Boolean): Request {
     return request.build()
 }
 
-@Volatile private var cachedProxyClient: Pair<java.net.Proxy, okhttp3.OkHttpClient>? = null
-
-private fun clientForProxy(proxy: java.net.Proxy?): okhttp3.OkHttpClient {
-    if (proxy == null) return publicHttpClient
-    cachedProxyClient?.let { (cachedProxy, client) ->
-        if (cachedProxy == proxy) return client
-    }
-    return publicHttpClient.newBuilder().proxy(proxy).dns(okhttp3.Dns.SYSTEM).build().also {
-        cachedProxyClient = proxy to it
-    }
-}
-
 internal fun packageAddress(url: String, approvedHttpOrigin: String?, previous: URI? = null): URI {
     if (approvedHttpOrigin == null || previous?.scheme == "https") return lxHttpsUrl(url)
     return manualImportUrl(url).also {
@@ -136,21 +123,20 @@ internal fun openPluginUrl(
 ): PackageInput {
     var address = packageAddress(url, approvedHttpOrigin)
     repeat(5) {
-        // Only the configured proxy endpoint may resolve locally. OkHttp tunnels
-        // HTTPS via CONNECT; redirects below repeat the host and proxy checks.
-        val proxy = if (address.scheme == "https") githubDownloadProxy(address) else null
-        val client = clientForProxy(proxy)
-        val call = client.newCall(pluginRequest(address, fresh))
+        // MusicHttp enforces public domain eligibility, proxy routing and redirects stay here.
+        val request = pluginRequest(address, fresh)
+        val proxied = musicHttp.proxyFor(request.url) != null
+        val call = musicHttp.newCall(request)
         transfer?.attach(call)
         val start = System.nanoTime()
         val response = try {
             call.execute()
         } catch (error: IOException) {
             transfer?.checkActive()
-            transfer?.response(proxy != null, fresh, null, coda.elapsedSince(start))
+            transfer?.response(proxied, fresh, null, coda.elapsedSince(start))
             throw error
         }
-        transfer?.response(proxy != null, fresh, response.code, coda.elapsedSince(start))
+        transfer?.response(proxied, fresh, response.code, coda.elapsedSince(start))
         if (response.code == 200 && response.header("Content-Range") == null) {
             val body = response.body
             return PackageInput(body.byteStream(), transfer, body.contentLength(), limit, response.code)

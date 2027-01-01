@@ -57,48 +57,13 @@ internal fun glassTier(
     else -> GlassTier.Full
 }
 
-// Do not sample or blur the page on the CPU during a fling. Keep the same
-// rim and light so scrolling does not flash an unstyled rectangle.
-internal fun GlassTier.chrome(covered: Boolean, scrolling: Boolean) = when {
+// Keep GPU glass optics constant during scrolling so navigation and player bars
+// do not shift color, depth or sharpness. On software rendering, pause CPU
+// frosted blur during a fling while preserving the glass rim and light.
+internal fun GlassTier.chrome(covered: Boolean, scrolling: Boolean, accelerated: Boolean = true) = when {
     covered -> GlassTier.Off
-    scrolling && this == GlassTier.Frosted -> GlassTier.Still
-    scrolling && this == GlassTier.Full -> GlassTier.Reduced
+    scrolling && !accelerated && this == GlassTier.Frosted -> GlassTier.Still
     else -> this
-}
-
-// The full player only needs one small control. Avoid recording an entire
-// second view of the artwork when it is missing, static-colored or too slow.
-internal fun GlassTier.player(artwork: Boolean, busy: Boolean) = when {
-    this == GlassTier.Off -> GlassTier.Off
-    this == GlassTier.Full && artwork && !busy -> GlassTier.Full
-    else -> GlassTier.Still
-}
-
-// Use the fluid renderer's smoothed render time and presentation delay. A
-// single load spike must not make a button flash or restart the background.
-internal class GlassFrameBudget {
-    var busy by mutableStateOf(false)
-        private set
-    private var since: Long? = null
-
-    fun sample(costMs: Long, now: Long) {
-        val crossing = if (busy) costMs <= 8L else costMs >= 16L
-        if (!crossing) {
-            since = null
-            return
-        }
-        val start = since ?: now.also { since = it }
-        val hold = if (busy) 5_000_000_000L else 600_000_000L
-        if (now - start >= hold) {
-            busy = !busy
-            since = null
-        }
-    }
-
-    fun reset() {
-        since = null
-        busy = false
-    }
 }
 
 internal class GlassRecovery(private var previous: Long) {

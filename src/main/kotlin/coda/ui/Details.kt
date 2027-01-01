@@ -155,6 +155,10 @@ internal fun Session.Details() {
     val filtered = if (collection) r.rememberLibraryRows(all, r.query, r.sort) { it } else all
     val displayed = filtered.orEmpty()
     val trackRows = rememberTrackRows(displayed)
+    if (r.hasTrackLocator) LocateTrack(filtered, all, response) {
+        val prefix = (if (songSection && src != null) 1 else 0) + (if (tabs.size > 1) 1 else 0)
+        trackRows.locate(r, player.state.value.currentId, it, prefix)
+    }
     val albumArtist = remember(resolved, src, all, response?.page?.more) {
         if (src == null || resolved?.category != Category.ALBUM) null
         else resolved.creditedArtist(src, all, response?.page?.more == false)

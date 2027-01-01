@@ -36,11 +36,7 @@ internal fun Session.PlaybackSettings() = SettingsPage {
         PreferenceNote("实际音质取决于歌曲、账号和音源。点击播放页的音质标识可为当前歌曲选择音源。")
     }
     settingGroup("网络") {
-        Pref(MusicProxy.PREFERENCE, "音乐请求跟随系统代理", true)
-        PreferenceNote("一般保持开启即可。没设置代理时直接联网。使用 Windows 手动 HTTP 代理时，符合条件的 HTTPS 音乐请求会跟随代理和例外列表。代理连不上时不会自动改为直连。")
-        if (windows) Pill("打开 Windows 代理设置", Mirror.OpenInNew) {
-            openWindowsSettings(WindowsSettings.Proxy)
-        }
+        MusicProxySettings()
     }
     settingGroup("封面") {
         Pref("artwork.anonymousDisplay","匿名加载公开封面", true)
@@ -53,6 +49,48 @@ internal fun Session.PlaybackSettings() = SettingsPage {
         PreferenceLink(Page.Mix,R.GraphicEq)
         PreferenceLink(Page.CustomSources,R.Waves)
     }
+}
+
+@Composable
+private fun Session.MusicProxySettings() {
+    var saved by remember { mutableStateOf(MusicProxy.read(prefs)) }
+    val modes = mapOf(MusicProxy.SYSTEM to "跟随系统", MusicProxy.DIRECT to "直连", "manual" to "手动代理")
+    var mode by remember { mutableStateOf(if (saved in modes) saved else "manual") }
+    var address by remember { mutableStateOf(saved.takeUnless { it in modes }.orEmpty()) }
+    fun apply(value: String) {
+        prefs.put(MusicProxy.PREFERENCE, value)
+        MusicProxy.configure(prefs)
+        saved = value
+        notify("网络设置已应用于新请求")
+    }
+    Bar {
+        Line("音乐请求", Modifier.weight(1f))
+        Choices(modes.getValue(mode), modes.map { (key, label) ->
+            label to {
+                mode = key
+                if (key != "manual" && key != saved) apply(key)
+            }
+        })
+    }
+    when (mode) {
+        MusicProxy.SYSTEM -> {
+            PreferenceNote("跟随 Windows 手动 HTTP 或 SOCKS 代理及例外列表。系统未设置代理时直接联网。")
+            if (windows) Pill("打开 Windows 代理设置", Mirror.OpenInNew) { openWindowsSettings(WindowsSettings.Proxy) }
+        }
+        MusicProxy.DIRECT -> PreferenceNote("音乐请求不使用应用代理或系统代理。")
+        else -> {
+            val value = address.trim()
+            val valid = MusicProxy.endpoint(value) != null
+            PreferenceNote("仅使用你信任的代理。填写地址和端口，如 127.0.0.1:7890 或 socks5://127.0.0.1:1080。不支持账号密码。")
+            Field(address, "代理地址和端口", Modifier.fillMaxWidth()) { address = it }
+            if (!valid && value.isNotEmpty()) Text("请检查地址，端口应为 1 至 65535。", color = colors.error)
+            Bar {
+                Pill("应用代理", strong = true, enabled = valid && value != saved) { apply(value) }
+                Caption(if (value == saved && valid) "已应用" else "当前使用 · ${modes[saved] ?: saved}", Modifier.weight(1f))
+            }
+        }
+    }
+    if (mode != MusicProxy.DIRECT) PreferenceNote("代理连接失败时不会自动改为直连。此设置仅保存在本机。")
 }
 
 @Composable

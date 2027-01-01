@@ -47,6 +47,7 @@ internal class Route(val page: Page, val id: String = "", val song: Song? = null
     var sort by mutableStateOf(0)
     var tab by mutableStateOf("")
     val flowFocus = mutableMapOf<Pair<Int, String>, String>()
+    var locating by mutableStateOf(false)
     var flowTitle by mutableStateOf("")
     var flowIndex by mutableIntStateOf(0)
     var flowBack by mutableStateOf(false)
@@ -348,6 +349,7 @@ internal class Session(val app: Desktop, val window: Window, val scope: Coroutin
 
     fun leavePage(page: Route) {
         val large = page.scroll.layoutInfo.totalItemsCount >= 1_000
+        page.locating = false
         page.detachLists()
         if (!large) return
         trimJob?.cancel()

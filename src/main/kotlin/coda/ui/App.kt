@@ -61,12 +61,7 @@ internal fun CodaApp(app: Desktop, window: Window, showMain: () -> Unit) {
     }
     val glass = session.windowGlass()
     val modal = ModalGate.needsBackdrop || session.commands.menu.open
-    val panel = rememberGlassScene(when {
-        !modal -> GlassTier.Off
-        // Large sheets are the most expensive surfaces at high DPI.
-        glass == GlassTier.Reduced -> GlassTier.Frosted
-        else -> glass
-    })
+    val panel = rememberGlassScene(if (modal) glass else GlassTier.Off)
     CompositionLocalProvider(LocalAccelerated provides session.graphics.accelerated, LocalSession provides session,
         LocalGlassTier provides glass, LocalPanelGlass provides panel) {
         SessionWindow(session, app, window)
@@ -183,11 +178,6 @@ private fun SessionWindow(s: Session, app: Desktop, window: Window) {
                 .focusRequester(keyboard).focusable()) { client ->
                 Box(Modifier.fillMaxSize().then(backdrop)) {
                     s.BrowserAndPlayer(client)
-                    if (!s.full && (s.queue || s.lyricSide)) key(s.queue) {
-                        SidePanelFocus(s) {
-                            if (s.queue) s.Queue() else s.SideLyrics()
-                        }
-                    }
                     s.titleBar?.let { s.WindowButtons(it, Modifier.align(Alignment.TopEnd)) }
                 }
                 // Player chrome stays dark. Presented sheets follow the app appearance.
@@ -272,7 +262,7 @@ private fun Session.BrowserAndPlayer(client: DpSize) {
             if (mask.value < 1f || progress.value < 1f || opacity.value < 1f || dragging) drawContent()
         }) {
             val covered = transition.currentState && transition.targetState && !transition.isRunning && !dragging
-            val scene = rememberGlassScene(LocalGlassTier.current.chrome(covered, pageScrolling))
+            val scene = rememberGlassScene(LocalGlassTier.current.chrome(covered, pageScrolling, LocalAccelerated.current))
             CompositionLocalProvider(LocalChromeGlass provides scene) {
                 Shell(chrome)
             }
@@ -376,6 +366,11 @@ private fun Session.Shell(chrome: WindowChrome) {
             }
             TopChrome(data.scanning || busy > 0, chrome)
             BottomChrome(chrome, Modifier.align(Alignment.BottomCenter))
+            if (!full && (queue || lyricSide)) key(queue) {
+                SidePanelFocus(this@Shell) {
+                    if (queue) Queue() else SideLyrics()
+                }
+            }
         }
     }
 }

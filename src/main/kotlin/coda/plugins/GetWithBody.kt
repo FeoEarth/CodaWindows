@@ -40,12 +40,20 @@ internal class GetWithBody(
         val request = chain.request()
         require(request.method == "GET" && request.url == target && target.isHttps)
         check()
-        // MusicHttp checks the public destination before attaching the proxy.
+        // MusicHttp checks target eligibility before attaching the proxy.
         // This special GET uses an independent socket instead of OkHttp's codec.
-        val proxy = request.tag(Proxy::class.java)?.address() as? InetSocketAddress
-        val addresses = if (proxy == null) publicDns.lookup(target.host) else Dns.SYSTEM.lookup(proxy.hostString)
-        for ((i, address) in addresses.withIndex()) {
-            Socket(Proxy.NO_PROXY).use { socket ->
+        val tagged = request.tag(Proxy::class.java)
+        val proxyAddress = tagged?.address() as? InetSocketAddress
+        val socks = tagged?.type() == Proxy.Type.SOCKS && proxyAddress != null
+        val httpProxy = tagged?.type() == Proxy.Type.HTTP && proxyAddress != null
+        val attempts: List<Pair<Proxy, InetSocketAddress>> = when {
+            socks -> listOf(tagged to InetSocketAddress.createUnresolved(target.host, target.port))
+            httpProxy -> Dns.SYSTEM.lookup(proxyAddress.hostString).map { Proxy.NO_PROXY to InetSocketAddress(it, proxyAddress.port) }
+            else -> publicDns.lookup(target.host).map { Proxy.NO_PROXY to InetSocketAddress(it, target.port) }
+        }
+        for ((i, attempt) in attempts.withIndex()) {
+            val (socketProxy, destination) = attempt
+            Socket(socketProxy).use { socket ->
                 val ctx = request.tag(PluginNetworkPolicy.RequestContext::class.java)
                 ctx?.activeSocket = socket
                 val readMs = chain.readTimeoutMillis().toLong().coerceAtLeast(1L)
@@ -61,12 +69,12 @@ internal class GetWithBody(
                     if (chain.call().isCanceled()) throw IOException("请求已取消")
                     socket.soTimeout = chain.readTimeoutMillis()
                     try {
-                        socket.connect(InetSocketAddress(address, proxy?.port ?: target.port), chain.connectTimeoutMillis())
+                        socket.connect(destination, chain.connectTimeoutMillis())
                     } catch (e: IOException) {
-                        if (i == addresses.lastIndex || chain.call().isCanceled()) throw e
+                        if (i == attempts.lastIndex || chain.call().isCanceled()) throw e
                         return@use
                     }
-                    if (proxy != null) connectTunnel(socket)
+                    if (httpProxy) connectTunnel(socket)
                     val client = publicHttpClient
                     val tls = client.sslSocketFactory.createSocket(socket, target.host, target.port, true) as SSLSocket
                     tls.use {

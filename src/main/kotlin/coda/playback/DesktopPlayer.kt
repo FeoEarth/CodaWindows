@@ -1158,7 +1158,11 @@ class DesktopPlayer internal constructor(
     private fun finish(m: Mixer) {
         p = audible.take(p)
         val a = m.primary
-        if (a.failed) {
+        // The final HTTP/decoder status can arrive after all PCM was delivered.
+        // Renewing at EOF would fail and incorrectly advance a single-track loop.
+        val repeatAtEnd = p.repeat == Repeat.ONE && p.radioSource == null && !p.sleepAtEnd &&
+            a.directFailure == null && a.reachedMeasuredEnd
+        if (a.failed && !repeatAtEnd) {
             if (a.directFailure != null) stop(a.directFailure)
             else if (a.selection.pin.isNotEmpty()) {
                 p = p.copy(selection = Selection(),resolvedPin = "",resolvedProvider = "",resolvedQuality = "",format = "")

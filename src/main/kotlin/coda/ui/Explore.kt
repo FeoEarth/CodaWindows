@@ -657,7 +657,7 @@ internal fun Session.Search(data: CollectionState, short: Boolean, inlineActions
 @Composable
 private fun Session.SearchConnectionNotice(sources: List<Source>, failed: List<Request>, allFailed: Boolean) {
     val names = sources.joinToString("、", limit = 2, truncated = "等平台") { reviewLabel(it.name) }
-    val note = if (allFailed) "连接 $names 失败。请检查网络。如果使用代理，请到「网络设置」核对系统代理。"
+    val note = if (allFailed) "连接 $names 失败。请检查网络。如果使用代理，请到「网络设置」核对代理设置。"
         else "$names 的部分搜索未完成。重试只会加载因网络问题失败的内容。"
     val actions: @Composable () -> Unit = {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

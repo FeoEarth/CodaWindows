@@ -8,16 +8,19 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.URI
+import java.util.Locale
 
 private const val internetSettings = """Software\Microsoft\Windows\CurrentVersion\Internet Settings"""
 
 private val cachedBypassMatchers = java.util.concurrent.ConcurrentHashMap<String, List<(String) -> Boolean>>()
 
-private fun compileBypassRules(bypass: String): List<(String) -> Boolean> {
+private fun compileBypassRules(scheme: String, bypass: String): List<(String) -> Boolean> {
     if (bypass.isBlank()) return emptyList()
-    cachedBypassMatchers[bypass]?.let { return it }
+    val key = "$scheme\u0000$bypass"
+    cachedBypassMatchers[key]?.let { return it }
+    val defaultPort = if (scheme == "https") ":443" else ":80"
     val matchers: List<(String) -> Boolean> = bypass.split(';').mapNotNull { rule ->
-        val pattern = rule.trim().lowercase().removePrefix("https://").removeSuffix(":443")
+        val pattern = rule.trim().lowercase(Locale.ROOT).removePrefix("$scheme://").removeSuffix(defaultPort)
         if (pattern.isEmpty()) null
         else if ('*' !in pattern) {
             val eq: (String) -> Boolean = { host -> host == pattern }
@@ -29,59 +32,93 @@ private fun compileBypassRules(bypass: String): List<(String) -> Boolean> {
         }
     }
     if (cachedBypassMatchers.size > 32) cachedBypassMatchers.clear()
-    cachedBypassMatchers[bypass] = matchers
+    cachedBypassMatchers[key] = matchers
     return matchers
 }
 
-// Windows manual proxy only. Never evaluate a PAC script or read proxy credentials.
-internal fun manualHttpsProxy(host: String, servers: String, bypass: String): Proxy? {
-    val normalizedHost = host.lowercase()
-    if (compileBypassRules(bypass).any { it(normalizedHost) }) return null
-    val value = if ('=' !in servers) servers else servers.split(';')
-        .firstOrNull { it.substringBefore('=').trim().equals("https", true) }?.substringAfter('=') ?: return null
-    val target = value.trim().removePrefix("http://")
-    val endpoint = runCatching { URI("http://$target") }.getOrNull() ?: return null
+internal fun parseProxyEndpoint(raw: String, defaultType: Proxy.Type = Proxy.Type.HTTP): Proxy? {
+    val trimmed = raw.trim().removeSuffix("/")
+    if (trimmed.isEmpty()) return null
+    val (type, hostPort) = when {
+        trimmed.startsWith("socks5h://", ignoreCase = true) -> Proxy.Type.SOCKS to trimmed.substring(10)
+        trimmed.startsWith("socks5://", ignoreCase = true) -> Proxy.Type.SOCKS to trimmed.substring(9)
+        trimmed.startsWith("socks4://", ignoreCase = true) -> Proxy.Type.SOCKS to trimmed.substring(9)
+        trimmed.startsWith("socks://", ignoreCase = true) -> Proxy.Type.SOCKS to trimmed.substring(8)
+        trimmed.startsWith("http://", ignoreCase = true) -> Proxy.Type.HTTP to trimmed.substring(7)
+        "://" in trimmed -> return null
+        else -> defaultType to trimmed
+    }
+    val authority = hostPort.trim().removeSuffix("/")
+    val endpoint = runCatching { URI("http://$authority") }.getOrNull() ?: return null
     if (endpoint.host == null || endpoint.port !in 1..65535 || endpoint.rawUserInfo != null ||
         endpoint.rawPath.isNotEmpty() || endpoint.rawQuery != null || endpoint.rawFragment != null) return null
-    return Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(endpoint.host, endpoint.port))
+    val proxyHost = endpoint.host.removeSurrounding("[", "]")
+    return Proxy(type, InetSocketAddress.createUnresolved(proxyHost, endpoint.port))
 }
 
-// Non-Windows development hosts often have only HTTPS_PROXY. Never read
-// credentials from the URI, use HTTP_PROXY for HTTPS or consult a plugin.
-internal fun environmentHttpsProxy(host: String, server: String?, exclusions: String?): Proxy? {
+// Windows manual proxy only. Never evaluate a PAC script or read proxy credentials.
+internal fun manualProxy(scheme: String, host: String, servers: String, bypass: String): Proxy? {
+    val proto = scheme.lowercase(Locale.ROOT)
+    if (proto != "https" && proto != "http") return null
+    val normalizedHost = host.lowercase(Locale.ROOT)
+    if (compileBypassRules(proto, bypass).any { it(normalizedHost) }) return null
+    if ('=' !in servers) return parseProxyEndpoint(servers)
+    val entries = servers.split(';').mapNotNull { part ->
+        val eq = part.indexOf('=')
+        if (eq <= 0) null else part.substring(0, eq).trim().lowercase(Locale.ROOT) to part.substring(eq + 1)
+    }
+    entries.firstOrNull { it.first == proto }?.let { return parseProxyEndpoint(it.second, Proxy.Type.HTTP) }
+    entries.firstOrNull { it.first == "socks" }?.let { return parseProxyEndpoint(it.second, Proxy.Type.SOCKS) }
+    return null
+}
+
+internal fun manualHttpsProxy(host: String, servers: String, bypass: String): Proxy? =
+    manualProxy("https", host, servers, bypass)
+
+// Non-Windows development hosts often use HTTPS_PROXY / HTTP_PROXY / ALL_PROXY.
+// Never read credentials from the URI or consult a plugin.
+internal fun environmentProxy(scheme: String, host: String, server: String?, exclusions: String?): Proxy? {
+    val proto = scheme.lowercase(Locale.ROOT)
+    if (proto != "https" && proto != "http") return null
     val endpoint = server?.trim()?.removeSuffix("/")?.takeIf { it.isNotEmpty() } ?: return null
     if ('=' in endpoint || ';' in endpoint) return null
-    val domain = host.lowercase()
+    val domain = host.lowercase(Locale.ROOT)
+    val defaultPort = if (proto == "https") ":443" else ":80"
     if (exclusions.orEmpty().split(',').any { item ->
-            val rule = item.trim().lowercase().removeSuffix(":443").removePrefix("*.").removePrefix(".")
+            val rule = item.trim().lowercase(Locale.ROOT).removeSuffix(defaultPort).removePrefix("*.").removePrefix(".")
             rule == "*" || rule.isNotEmpty() && (domain == rule || domain.endsWith(".$rule"))
         }) return null
-    return manualHttpsProxy(host, endpoint, "")
+    return parseProxyEndpoint(endpoint)
 }
 
-// Pass only the authorized DNS name to proxy selection. No query, signed
-// path, session data, or plugin-selected proxy configuration is involved.
-internal fun systemHttpsProxy(host: String): Proxy? = runCatching {
+internal fun environmentHttpsProxy(host: String, server: String?, exclusions: String?): Proxy? =
+    environmentProxy("https", host, server, exclusions)
+
+// Pass only the authorized scheme and DNS name to proxy selection. No query,
+// signed path, session data, or plugin-selected proxy configuration is involved.
+internal fun systemProxy(scheme: String, host: String): Proxy? = runCatching {
+    val proto = scheme.lowercase(Locale.ROOT)
+    if (proto != "https" && proto != "http") return@runCatching null
     if (!Platform.isWindows()) {
-        if (!System.getProperty("https.proxyHost").isNullOrBlank()) {
-            val origin = URI("https", null, host, -1, "/", null, null)
-            return@runCatching ProxySelector.getDefault()?.select(origin)?.firstOrNull()?.takeIf { it.type() == Proxy.Type.HTTP }
+        val hasJvmProxy = !System.getProperty("$proto.proxyHost").isNullOrBlank() ||
+            !System.getProperty("socksProxyHost").isNullOrBlank()
+        if (hasJvmProxy) {
+            val origin = URI(proto, null, host, -1, "/", null, null)
+            return@runCatching ProxySelector.getDefault()?.select(origin)?.firstOrNull()
+                ?.takeIf { it.type() == Proxy.Type.HTTP || it.type() == Proxy.Type.SOCKS }
         }
-        return@runCatching environmentHttpsProxy(host, System.getenv("https_proxy") ?: System.getenv("HTTPS_PROXY"),
-            System.getenv("no_proxy") ?: System.getenv("NO_PROXY"))
+        val env = when (proto) {
+            "https" -> System.getenv("https_proxy") ?: System.getenv("HTTPS_PROXY")
+            else -> System.getenv("http_proxy") ?: System.getenv("HTTP_PROXY")
+        } ?: System.getenv("all_proxy") ?: System.getenv("ALL_PROXY")
+        return@runCatching environmentProxy(proto, host, env, System.getenv("no_proxy") ?: System.getenv("NO_PROXY"))
     }
     val user = WinReg.HKEY_CURRENT_USER
     if (Advapi32Util.registryGetIntValue(user, internetSettings, "ProxyEnable") != 1) return@runCatching null
     val servers = Advapi32Util.registryGetStringValue(user, internetSettings, "ProxyServer")
     val bypass = if (Advapi32Util.registryValueExists(user, internetSettings, "ProxyOverride"))
         Advapi32Util.registryGetStringValue(user, internetSettings, "ProxyOverride") else ""
-    manualHttpsProxy(host, servers, bypass)
+    manualProxy(proto, host, servers, bypass)
 }.getOrNull()
 
-// Package downloads are a different trust boundary from authorized music
-// requests. Only the existing raw GitHub origin is eligible here.
-internal fun githubDownloadProxy(address: URI): Proxy? {
-    if (address.scheme != "https" || !address.host.equals("raw.githubusercontent.com", true) ||
-        address.port !in setOf(-1, 443) || address.rawUserInfo != null) return null
-    return systemHttpsProxy(address.host)
-}
+internal fun systemHttpsProxy(host: String): Proxy? = systemProxy("https", host)

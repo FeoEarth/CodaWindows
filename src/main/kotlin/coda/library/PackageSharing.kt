@@ -68,6 +68,12 @@ internal fun SyncRepository.sharePackages(
     // Remove only packages this installation previously published.
     if (previous.keySet().any { !it.startsWith("index:") }) prunePackages(keep)
     return candidates.values.filter { candidate ->
-        candidate.digest != packages[candidate.id]?.getJSONObject("package")?.getString("digest")
+        val local = entries.optJSONObject(candidate.id) ?: return@filter true
+        val value = local.getJSONObject("value")
+        // Apple can change source switches without changing the package bytes.
+        // Only offer a newer edit and still require local permission review.
+        candidate.digest != value.getJSONObject("package").getString("digest") ||
+            candidate.stamp > requireNotNull(SettingRevision.decode(local.optJSONObject("revision"))) &&
+            packageDigest(candidate.value) != packageDigest(value)
     }.sortedBy { it.id }
 }

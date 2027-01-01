@@ -148,8 +148,8 @@ internal fun Session.PlayerGraphics() {
             !options.accelerated -> "软件渲染使用毛玻璃，滚动时暂停模糊。"
             glass.mode == GlassMode.Auto && LocalGlassTier.current == GlassTier.Reduced ->
                 "当前窗口较大或缩放较高，已自动使用节能折射，暂停景深与色散。"
-            glass.mode == GlassMode.Auto -> "当前使用高画质折射。窗口较大时自动节能，播放负载过高时暂停采样。"
-            glass.mode == GlassMode.Full -> "启用曲面折射、景深和色彩增强。播放负载过高时暂停采样。"
+            glass.mode == GlassMode.Auto -> "当前使用高画质折射。窗口较大或缩放较高时自动节能，音频缓冲告警时暂停采样。"
+            glass.mode == GlassMode.Full -> "启用曲面折射、景深和色彩增强。音频缓冲告警时暂停采样。"
             glass.mode == GlassMode.Reduced -> "降低玻璃背景的取样分辨率，关闭景深与色散。文字和图标保持清晰。"
             else -> "保留背景模糊，不使用折射。"
         })

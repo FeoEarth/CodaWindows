@@ -81,6 +81,8 @@ internal interface LibraryControls : Library {
         commit: () -> Unit,
     )
 
+    suspend fun sharePlaylist(playlist: coda.core.Playlist, destination: String)
+
     suspend fun reviewPlugin(candidate: PackageCandidate)
 
     fun accountDestination(): String

@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -51,6 +52,7 @@ internal class WindowChrome(val width: Dp, height: Dp, wasCompact: Boolean, inte
     val top = topHeight(height)
     val side = if (compact) 12.dp else 20.dp
     val toolbarEnd = if (integrated) windowControlsInset + (if (compact) 16.dp else 20.dp) else side
+    val playlistHit = if (integrated && width <= 360.dp) 28 else 36
     val compactAccount = integrated && width < 510.dp
     // The Mac compact window always stacks its two bars. With an external OS
     // caption keep the short-window fallback to preserve space for the list.
@@ -155,9 +157,13 @@ internal fun Session.TopChrome(loading: Boolean, chrome: WindowChrome) {
             Row(Modifier.align(Alignment.CenterEnd).padding(end = chrome.side), Arrangement.spacedBy(6.dp),
                 Alignment.CenterVertically) {
                 if (loading) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
-                Glyph(Icons.Outlined.Menu, "主菜单  F10", size = 18, hit = 36) { openMainMenu() }
-                Glyph(R.Settings, "设置  " + commands.label(Command.Settings), size = 18, hit = 36) {
-                    runCommand(Command.Settings)
+                GlassCapsule(Modifier.height(36.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Glyph(R.Settings, "设置  " + commands.label(Command.Settings), size = 18, hit = 36) {
+                            runCommand(Command.Settings)
+                        }
+                        Glyph(Icons.Outlined.Menu, "主菜单  F10", size = 18, hit = 36) { openMainMenu() }
+                    }
                 }
             }
         }
@@ -176,6 +182,10 @@ internal fun Session.TopChrome(loading: Boolean, chrome: WindowChrome) {
         if (loading && (bar == null || chrome.width >= 360.dp)) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
         GlassCapsule(Modifier.height(36.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val hit = if (route.hasTrackLocator) chrome.playlistHit else 36
+                if (route.hasTrackLocator) {
+                    Glyph(R.MyLocation, "定位当前播放", size = 18, hit = hit) { route.locating = true }
+                }
                 if (!compact && route.canFlow()) {
                     val flow = route.flowOverride ?: flowDefault
                     val icon = when {
@@ -187,11 +197,11 @@ internal fun Session.TopChrome(loading: Boolean, chrome: WindowChrome) {
                     Glyph(icon, "$label  ${commands.label(Command.Flow)}", size = 18, hit = 36) { runCommand(Command.Flow) }
                 }
                 if (route.page != Page.Settings) {
-                    Glyph(Icons.Outlined.Settings, "设置  " + commands.label(Command.Settings), size = 18, hit = 36) {
+                    Glyph(Icons.Outlined.Settings, "设置  " + commands.label(Command.Settings), size = 18, hit = hit) {
                         runCommand(Command.Settings)
                     }
                 }
-                Glyph(Icons.Outlined.Menu, "主菜单  F10", size = 18, hit = 36) { openMainMenu() }
+                Glyph(Icons.Outlined.Menu, "主菜单  F10", size = 18, hit = hit) { openMainMenu() }
             }
         }
     }
@@ -297,6 +307,28 @@ private fun Session.TabCapsule(items: List<Shortcut>, selected: Page, width: Dp)
 internal fun tabStretch(front: Float, tail: Float) = (front - tail).coerceIn(-.35f, .35f)
 
 @Composable
+internal fun TabSelectionPill(modifier: Modifier, scene: GlassScene, lift: Float = 0f) {
+    val dark = colors.surface.luminance() < .4f
+    val reduced = LocalInputSession.current?.graphics?.glass?.reduceTransparency == true
+    val restModifier = when {
+        !scene.tier.refracts -> Modifier.background(colors.onSurface.copy(if (dark) .14f else .085f), CircleShape)
+        reduced -> Modifier.background(colors.surface.copy(.84f), CircleShape)
+            .border(.5.dp, colors.onSurface.copy(if (dark) .14f else .08f), CircleShape)
+        dark -> Modifier.background(Color(0xFF16161B).copy(.54f), CircleShape)
+            .background(Color.White.copy(.11f), CircleShape)
+            .border(.5.dp, Color.White.copy(.12f), CircleShape)
+        else -> Modifier.background(Color.White.copy(.64f), CircleShape)
+            .border(.5.dp, Color.Black.copy(.06f), CircleShape)
+    }
+    Box(modifier) {
+        Spacer(Modifier.matchParentSize().graphicsLayer { alpha = 1f - lift * .75f }.then(restModifier))
+        if (scene.tier.refracts && lift > .01f) {
+            GlassFace(Modifier.matchParentSize().graphicsLayer { alpha = lift }, scene, GlassRole.Selection, CircleShape)
+        }
+    }
+}
+
+@Composable
 private fun TabSelection(cell: Dp, compact: Boolean, index: Int, pointer: State<Float?>, last: Int) {
     val scene = LocalChromeGlass.current
     val finger = pointer.value
@@ -306,15 +338,20 @@ private fun TabSelection(cell: Dp, compact: Boolean, index: Int, pointer: State<
         spring(.84f, 620f, visibilityThreshold = .003f)) else rememberUpdatedState(target)
     val tail = if (motion && scene.tier != GlassTier.Off)
         animateFloatAsState(target, spring(.77f, 285f, visibilityThreshold = .004f)) else front
+    val moving by remember(pointer, front, tail) {
+        derivedStateOf { pointer.value != null || kotlin.math.abs(front.value - tail.value) > .012f }
+    }
+    val lift by detailProgress(if (moving) 1f else 0f, if (moving) 90 else 180)
     fun position() = (finger ?: front.value).coerceIn(0f, last.toFloat())
-    GlassFace(Modifier.offset { IntOffset((cell * position()).roundToPx(), 0) }.width(cell).fillMaxHeight()
+    TabSelectionPill(Modifier.offset { IntOffset((cell * position()).roundToPx(), 0) }.width(cell).fillMaxHeight()
         .padding(horizontal = if (compact) 4.dp else 2.dp, vertical = if (compact) 0.dp else 1.5.dp)
         .graphicsLayer {
             val stretch = tabStretch(position(), tail.value.coerceIn(0f, last.toFloat()))
-            scaleX = 1f + kotlin.math.abs(stretch)
-            scaleY = 1f - kotlin.math.abs(stretch) * .21f
+            val bump = 1f + .035f * lift
+            scaleX = (1f + kotlin.math.abs(stretch)) * bump
+            scaleY = (1f - kotlin.math.abs(stretch) * .21f) * bump
             translationX = -.5f * stretch * size.width
-        }, scene, GlassRole.Selection, CircleShape)
+        }, scene, lift)
 }
 
 @Composable

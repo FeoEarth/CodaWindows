@@ -56,7 +56,6 @@ internal class LyricScroll {
     private var motion by mutableStateOf<Movement?>(null)
     private var elapsed by mutableLongStateOf(0)
     private var followed = -1
-    val moving get() = motion != null
 
     fun offset(index: Int): Float {
         val m = motion ?: return 0f

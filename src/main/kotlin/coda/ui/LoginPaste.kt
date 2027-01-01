@@ -6,7 +6,7 @@ internal const val LOGIN_PASTE_HINT = "检测到登录数据，已拦截。请�
 // Match the envelope before any editor truncation or live search suggestion.
 // Avoid JSON decoding and exceptions containing a fragment of the clipboard.
 private val loginData = Regex(
-    """(?i)"format"\s*:\s*"coda-login"|"credentials"\s*:\s*\{|"(?:MUSIC_U|__csrf)"\s*:|""" +
+    """(?i)"format"\s*:\s*"coda-login"|"credentials"[\s\h]*:[\s\h]*\{|"(?:MUSIC_U|__csrf)"\s*:|""" +
         """(?:MUSIC_U|__csrf)\s*=|(?:^|[\r\n\uFEFF])\h*(?:cookie|authorization)\h*:\h*\S|""" +
         """cookie\h*:\h*[^\s;=]+\h*=|authorization\h*:\h*(?:bearer|basic)\h+\S""",
 )

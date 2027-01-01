@@ -147,6 +147,14 @@ internal fun duplicateTrackKey(key: String, count: Int) = "#$count:$key"
 internal class TrackRows(val songs: List<Song>) {
     val identities by lazy(LazyThreadSafetyMode.NONE) { stableTrackKeys(songs) }
     private var previous: CollectionLayout? = null
+    var located by mutableStateOf<Pair<String?, Int>?>(null)
+        private set
+
+    fun locate(route: Route, slot: String?, index: Int, prefix: Int = 0) {
+        val layout = previous ?: return
+        located = slot to index
+        route.scroll.requestScrollToItem(layout.trackRow(index, prefix))
+    }
 
     // Only inspect scroll state at a layout breakpoint. The first visible song, not its
     // old visual row number, determines the position in the new column layout.
@@ -185,7 +193,8 @@ internal fun LazyListScope.collectionTracks(ui: Session, rows: TrackRows, column
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(24.dp)) {
             repeat(columns) { column ->
                 val index = row * columns + column
-                Box(Modifier.weight(1f)) {
+                val highlight = rows.located?.let { it.second == index && it.first == ui.playerDisplay.currentId } == true
+                Box(Modifier.weight(1f).then(if (highlight) Modifier.background(colors.primary.copy(.12f), small) else Modifier)) {
                     if (index < songs.size) ui.Track(songs, index) { ui.playFromRoute(songs, index) }
                 }
             }

@@ -32,8 +32,9 @@ import androidx.compose.ui.window.DialogProperties
 internal object ModalGate {
     private class Layer(val dismiss: State<() -> Unit>, val backdrop: State<Boolean>)
     private val sheets = mutableStateListOf<Layer>()
+    private var passiveBackdrops by mutableIntStateOf(0)
     val active get() = sheets.isNotEmpty()
-    val needsBackdrop get() = sheets.any { it.backdrop.value }
+    val needsBackdrop get() = sheets.any { it.backdrop.value } || passiveBackdrops > 0
     @Composable fun Enter(onDismiss: () -> Unit, backdrop: Boolean = false) {
         val dismiss = rememberUpdatedState(onDismiss)
         // A quality change must not move an older sheet above a nested prompt.
@@ -42,6 +43,14 @@ internal object ModalGate {
             val layer = Layer(dismiss, sampling)
             sheets.add(layer)
             onDispose { sheets.remove(layer) }
+        }
+    }
+
+    @Composable fun HoldBackdrop(enabled: Boolean = true) {
+        if (!enabled) return
+        DisposableEffect(Unit) {
+            passiveBackdrops++
+            onDispose { passiveBackdrops = (passiveBackdrops - 1).coerceAtLeast(0) }
         }
     }
 
@@ -116,12 +125,13 @@ internal fun Session.CodaMessages(modifier: Modifier = Modifier) {
             (slideOutVertically(tween(160)) { -it } + fadeOut(tween(120))) using SizeTransform(clip = false)
     }, contentAlignment = Alignment.TopCenter) { current ->
         if (current != null) {
-            val shape = RoundedCornerShape(20.dp)
-            Box(Modifier.padding(horizontal = 16.dp).widthIn(max = 460.dp)
-                .shadow(6.dp,shape).background(if (LocalGlassTier.current != GlassTier.Off) colors.surface.copy(.96f) else colors.surface)
-                .border(1.dp, colors.outlineVariant.copy(.75f), shape)
-                .semantics { liveRegion = LiveRegionMode.Polite }.padding(17.dp,10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val tier = LocalGlassTier.current
+            ModalGate.HoldBackdrop(tier != GlassTier.Off && tier != GlassTier.Still)
+            FloatingPanel(Modifier.padding(horizontal = 16.dp).widthIn(max = 460.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite }, radius = 20.dp, elevation = 8.dp,
+                role = GlassRole.Toolbar) {
+                Row(Modifier.padding(17.dp, 10.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(current.message, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium,
                         fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = colors.onSurface)
                     current.scan?.takeIf { it === scanResult }?.let { PlayScanResult(it) }

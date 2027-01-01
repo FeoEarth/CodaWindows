@@ -265,6 +265,20 @@ internal fun collectionFlowCategories(sources: List<Source>) = collectionKinds
 // different row can follow playback, but a refresh must keep the card being read.
 internal class CoverFlowVisit {
     var row: Pair<Int, String>? = null
+    private var followed: String? = null
+
+    // Remember a successful follow across asynchronous sorting and temporary loading.
+    // Do not move a manually selected card until the playback slot changes again.
+    fun follow(songs: List<Song>, playback: Playback): Int {
+        if (playback.currentId == null) {
+            followed = null
+            return -1
+        }
+        if (followed == playback.currentId) return -1
+        val index = playingTrackIndex(songs, playback)
+        if (index >= 0) followed = playback.currentId
+        return index
+    }
 
     fun focus(route: Route, target: Pair<Int, String>, cards: List<Sleeve>, playback: Playback): String? {
         val saved = route.flowFocus[target]
@@ -339,7 +353,7 @@ internal fun Session.LibraryFlow(data: CollectionState, recent: Recents? = null)
             when {
                 cards == null || recent?.loading == true -> LoadingRail(250)
                 recent?.error != null -> RecentFailure(recent)
-                else -> CoverFlow(cards, visit)
+                else -> CoverFlow(cards, visit, allSongs = tracks)
             }
         }
         return
@@ -469,7 +483,9 @@ internal fun Session.RemoteFlow(result: Request) {
         }
         result.error?.let { Caption(it) }
         if (cards == null) LoadingRail(250)
-        else if (cards.isNotEmpty() || !result.loading && result.error == null) CoverFlow(cards, visit)
+        else if (cards.isNotEmpty() || !result.loading && result.error == null)
+            CoverFlow(cards, visit, allSongs = page.songs, pageRequest = result)
+        else if (r.hasTrackLocator) LocateTrack(emptyList(), page.songs, result) {}
     }
 }
 
@@ -517,9 +533,11 @@ internal class CoverFlowMotion(initial: Int) {
 }
 
 @Composable
-private fun Session.CoverFlow(cards: List<Sleeve>, visit: CoverFlowVisit, row: Pair<Int, String> = 0 to "", onFocus: () -> Unit = {}) {
+private fun Session.CoverFlow(cards: List<Sleeve>, visit: CoverFlowVisit, row: Pair<Int, String> = 0 to "",
+                              allSongs: List<Song> = emptyList(), pageRequest: Request? = null, onFocus: () -> Unit = {}) {
     val r = route
     if (cards.isEmpty()) {
+        if (r.hasTrackLocator) LocateTrack(emptyList(), allSongs, pageRequest) {}
         Feed {
             item {
                 if (r.flowFilter.isNotEmpty()) {
@@ -594,6 +612,14 @@ private fun Session.CoverFlow(cards: List<Sleeve>, visit: CoverFlowVisit, row: P
                 a.selection.pin == b.selection.pin && a.loading == b.loading
         }
     }.collectAsState(initial = player.state.value)
+    if (r.hasTrackLocator) {
+        val visible = cards.first().tracks
+        LocateTrack(visible, allSongs, pageRequest) { move(it) }
+        LaunchedEffect(playback.currentId, visible) {
+            val target = visit.follow(visible, playback)
+            if (target >= 0 && !motion.dragging) move(target)
+        }
+    }
     val tracks = details?.page?.songs ?: card.tracks
     val active = remember(playback, card.identity, tracks, refresh, details?.loading, details?.page?.more) {
         if (entry != null) return@remember r.playingFlowEntry(entry, refresh, playback)

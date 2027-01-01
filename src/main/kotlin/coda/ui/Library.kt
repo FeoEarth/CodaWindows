@@ -280,6 +280,7 @@ internal fun Session.LibraryView(data: CollectionState, recent: Recents? = null)
     val result = r.rememberLibraryRows(songs) { it }
     val sorted = result.orEmpty()
     val trackRows = rememberTrackRows(sorted)
+    if (r.hasTrackLocator) LocateTrack(result, songs) { trackRows.locate(r, player.state.value.currentId, it) }
     SelectKeys(if (recent?.loading == true) null else result)
     val split = list != null || recent != null || r.page == Page.Likes
     val onlineSections = if (r.page == Page.Library) onlineLibrarySections() else null

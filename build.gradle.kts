@@ -63,6 +63,10 @@ tasks.withType<JavaExec>().configureEach {
     systemProperty("java.library.path", file("build/host/bin"))
 }
 tasks.test {
+    // These fake origins resolve to the local test servers via an injected DNS.
+    // An inherited development proxy would send fixtures outside the test process.
+    val exclusions = System.getenv("no_proxy") ?: System.getenv("NO_PROXY").orEmpty()
+    environment("no_proxy", "$exclusions,media.example.org,media.invalid")
     systemProperty("coda.classpath", sourceSets.main.get().runtimeClasspath.asPath)
     systemProperty("java.library.path", file("build/host/bin"))
 }

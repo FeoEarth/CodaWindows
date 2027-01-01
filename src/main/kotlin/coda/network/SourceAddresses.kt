@@ -56,7 +56,10 @@ internal object SourceAddresses {
 
     fun synthetic(address: InetAddress): Boolean {
         val b = address.address
-        return b.size == 4 && (b[0].toInt() and 255) == 198 && b[1].toInt() in 18..19
+        if (b.size == 4) return (b[0].toInt() and 255) == 198 && (b[1].toInt() and 255) in 18..19
+        // RFC 4193 assigns real LAN ULAs in fd00::/8; Clash/Mihomo/sing-box IPv6 Fake-IP uses fc00::/18.
+        return b.size == 16 && (b[0].toInt() and 255) == 0xfc && (b[1].toInt() and 255) == 0x00 &&
+            (b[2].toInt() and 0xc0) == 0x00
     }
 
     // No resolver calls when parsing an address. Avoid legacy inet_aton shorthand and octal literals.

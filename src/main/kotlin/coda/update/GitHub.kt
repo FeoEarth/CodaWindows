@@ -64,6 +64,7 @@ internal class GitHub(private val key: UpdateKey) {
             .followRedirects(false).followSslRedirects(false)
             .connectTimeout(12, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
             .callTimeout(8, TimeUnit.MINUTES).build()
+            .let { coda.system.MusicHttp(it) }
     }
     @Volatile private var cachedFeedEtag: String? = null
     @Volatile private var cachedFeedTokenHash: Int = 0

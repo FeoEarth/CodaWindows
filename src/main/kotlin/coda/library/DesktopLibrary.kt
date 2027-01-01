@@ -675,6 +675,33 @@ internal class DesktopLibrary(
         }
     }
 
+    // Swift has no local playlist domain. Publish a one-time playback snapshot
+    // without changing the active player or copying a private library record.
+    override suspend fun sharePlaylist(playlist: Playlist, destination: String) = withContext(Dispatchers.IO) {
+        syncLock.withLock {
+            val dir = catalog.view.syncDir
+            require(dir.isNotBlank() && destination == accountDestination()) { "同步目录已变更，请重新确认" }
+            require("playback" !in catalog.disabled) { "请先开启播放接力" }
+            require(playlist in catalog.view.playlists) { "歌单已变更，请重新选择" }
+            val active = bindings()
+            val user = requireNotNull(users(active).firstOrNull { it.binding == null }) {
+                "请在两端登录同一网易云账号以使用 iPhone 接力"
+            }
+            require(playlist.songs.size in 1..5000) { "接力歌单需要包含 1 至 5000 首歌曲" }
+            require(playlist.songs.all { it.accountId.isEmpty() || active[it.sourceId] == it.accountId }) {
+                "歌单含其他账号的歌曲，无法接力"
+            }
+            val items = playlist.songs.map { QueueItem(it) }
+            val context = currentCoroutineContext()
+            val files = SyncRepository(storage(dir), clock) {
+                scope.isActive && context.isActive && destination == accountDestination() && bindings() == active
+            }
+            try {
+                HandoffCodec.publish(files, user, Playback(items, items.first().id))
+            } finally { clock.flush() }
+        }
+    }
+
     override suspend fun receive(deviceID: String): Playback = withContext(Dispatchers.IO) {
         syncLock.withLock {
             val advertised = requireNotNull(offers.value[deviceID]) { "请重新同步设备列表" }

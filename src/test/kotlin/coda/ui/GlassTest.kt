@@ -3,6 +3,7 @@ package coda.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.ImageComposeScene
@@ -64,14 +65,17 @@ class GlassTest {
         for (mode in GlassMode.entries) {
             assertEquals(GlassTier.Off, choose(mode, hidden = true))
             assertEquals(GlassTier.Off, choose(mode, contrast = true))
-            assertEquals(GlassTier.Off, choose(mode).chrome(covered = true, scrolling = false))
+            assertEquals(GlassTier.Off, choose(mode).chrome(covered = true, scrolling = false, accelerated = true))
+            assertEquals(GlassTier.Off, choose(mode).chrome(covered = true, scrolling = true, accelerated = false))
             if (mode == GlassMode.Off) continue
             assertEquals(GlassTier.Frosted, choose(mode, gpu = false))
             assertEquals(GlassTier.Frosted, choose(mode, failed = true))
             assertEquals(GlassTier.Still, choose(mode, resting = true))
-            assertEquals(GlassTier.Still, choose(mode, gpu = false).chrome(false, true))
+            assertEquals(GlassTier.Still, choose(mode, gpu = false).chrome(covered = false, scrolling = true, accelerated = false))
+            assertEquals(choose(mode), choose(mode).chrome(covered = false, scrolling = true, accelerated = true))
         }
-        assertEquals(GlassTier.Reduced, choose().chrome(false, true))
+        assertEquals(GlassTier.Full, choose().chrome(covered = false, scrolling = true, accelerated = true))
+        assertEquals(GlassTier.Frosted, choose(GlassMode.Frosted).chrome(covered = false, scrolling = true, accelerated = true))
     }
 
     @Test fun outputWarningsSuspendCaptureUntilFifteenQuietSeconds() {
@@ -82,34 +86,6 @@ class GlassTest {
         assertTrue(safety.protect(8, 15_000_000_001L))
         assertTrue(safety.protect(8, 30_000_000_000L))
         assertFalse(safety.protect(8, 30_000_000_001L))
-    }
-
-    @Test fun aBusyFluidPlayerStopsRecordingAndRecoversWithoutThrashing() {
-        val budget = GlassFrameBudget()
-        fun cost(value: Long, ms: Long) {
-            budget.sample(value, ms * 1_000_000L)
-        }
-        assertEquals(GlassTier.Still, GlassTier.Full.player(artwork = false, busy = false))
-        assertEquals(GlassTier.Still, GlassTier.Reduced.player(artwork = true, busy = false))
-        assertEquals(GlassTier.Off, GlassTier.Off.player(artwork = true, busy = false))
-        cost(25, 0)
-        cost(10, 450)
-        cost(16, 700)
-        cost(16, 1299)
-        assertFalse(budget.busy)
-        cost(17, 1300)
-        assertEquals(GlassTier.Still, GlassTier.Full.player(true, budget.busy))
-        cost(7, 1600)
-        cost(11, 6200)
-        cost(7, 6400)
-        cost(8, 11399)
-        assertTrue(budget.busy)
-        cost(8, 11400)
-        assertEquals(GlassTier.Full, GlassTier.Full.player(true, budget.busy))
-        cost(33, 12000)
-        cost(33, 13000)
-        budget.reset()
-        assertFalse(budget.busy)
     }
 
     @Test fun opticsScaleWithTheCurveAndKeepDispersionOffTextPanels() {
@@ -125,6 +101,9 @@ class GlassTest {
                 assertEquals(0f, role.optics(side, GlassTier.Frosted, true).bend)
             }
         }
+        assertFalse(GlassRole.Floating.optics(52f, GlassTier.Full, true).disperse)
+        assertFalse(GlassRole.Toolbar.optics(36f, GlassTier.Full, true).disperse)
+        assertFalse(GlassRole.Menu.optics(200f, GlassTier.Full, true).disperse)
         assertFalse(GlassRole.Panel.optics(300f, GlassTier.Full, true).disperse)
         assertTrue(GlassRole.Selection.optics(38f, GlassTier.Full, true).disperse)
     }
@@ -211,7 +190,95 @@ class GlassTest {
         } finally { window.close() }
     }
 
-    @Test fun coloredArtworkCannotHideTheSelectedTabOrPlaySymbol() = withHeadlessGraphics {
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test fun passiveBackdropDoesNotBlockEscapeOrReportModalActive() = withHeadlessGraphics {
+        var toast by mutableStateOf(true)
+        var sheet by mutableStateOf(false)
+        val window = ImageComposeScene(width = 48, height = 24) {
+            ModalGate.HoldBackdrop(toast)
+            if (sheet) ModalGate.Enter({ sheet = false }, backdrop = false)
+        }
+        val escape = KeyEvent(Key.Escape, KeyEventType.KeyDown)
+        try {
+            window.render(0).close()
+            assertTrue(ModalGate.needsBackdrop)
+            assertFalse(ModalGate.active)
+            assertFalse(ModalGate.handle(escape))
+            sheet = true
+            window.render(16_000_000).close()
+            assertTrue(ModalGate.needsBackdrop)
+            assertTrue(ModalGate.active)
+            assertTrue(ModalGate.handle(escape))
+            assertFalse(sheet)
+            window.render(32_000_000).close()
+            assertTrue(ModalGate.needsBackdrop)
+            assertFalse(ModalGate.active)
+            toast = false
+            window.render(48_000_000).close()
+            assertFalse(ModalGate.needsBackdrop)
+        } finally { window.close() }
+        assertFalse(ModalGate.needsBackdrop)
+        assertFalse(ModalGate.active)
+    }
+
+    @Test fun glassMenuAndSidePanelRenderAcrossQualityTiers() = withHeadlessGraphics {
+        for ((tier, density) in listOf(
+            GlassTier.Full to 1f,
+            GlassTier.Reduced to 2f,
+            GlassTier.Frosted to 1f,
+            GlassTier.Still to 1f,
+            GlassTier.Off to 1f,
+        )) {
+            var expanded by mutableStateOf(true)
+            val width = (360 * density).roundToInt()
+            val height = (240 * density).roundToInt()
+            val window = ImageComposeScene(width = width, height = height, density = Density(density)) {
+                MaterialTheme(colorScheme = day) {
+                    val chrome = rememberGlassScene(tier)
+                    val panel = rememberGlassScene(if (ModalGate.needsBackdrop) tier else GlassTier.Off)
+                    CompositionLocalProvider(LocalGlassTier provides tier, LocalChromeGlass provides chrome,
+                        LocalPanelGlass provides panel) {
+                        Box(Modifier.fillMaxSize().glassSource(panel, Color.White)) {
+                            Box(Modifier.fillMaxSize().glassSource(chrome, Color.White).drawBehind {
+                                drawRect(Color.Blue)
+                            })
+                            FloatingPanel(Modifier.offset(180.dp, 12.dp).size(160.dp, 200.dp),
+                                radius = 20.dp, elevation = 12.dp, scene = LocalChromeGlass.current,
+                                role = GlassRole.Panel) {
+                                Spacer(Modifier.fillMaxSize())
+                            }
+                            Box(Modifier.offset(16.dp, 16.dp).size(32.dp)) {
+                                CodaMenu(expanded, { expanded = false }) {
+                                    Menu("播放下一首") { expanded = false }
+                                    HorizontalDivider()
+                                    Menu("加入播放队列") { expanded = false }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            try {
+                window.render(0).close()
+                window.render(16_000_000).use { image ->
+                    Bitmap.makeFromImage(image).use { pixels ->
+                        val side = Color(pixels.getColor((260 * density).roundToInt(), (110 * density).roundToInt()))
+                        if (tier.refracts) {
+                            assertTrue(side.blue - side.red > .18f, "Side panel should refract backdrop ($tier): $side")
+                        } else if (tier == GlassTier.Off) {
+                            assertEquals(day.surface, side, "Side panel should be opaque when Off")
+                        }
+                    }
+                }
+                assertEquals(tier != GlassTier.Off && tier != GlassTier.Still, ModalGate.needsBackdrop, "tier=$tier")
+                expanded = false
+                window.render(32_000_000).close()
+                assertFalse(ModalGate.needsBackdrop, "tier=$tier")
+            } finally { window.close() }
+        }
+    }
+
+    @Test fun coloredArtworkCannotHideTheSelectedTab() = withHeadlessGraphics {
         fun contrast(a: Color, b: Color): Float {
             val x = a.luminance() + .05f
             val y = b.luminance() + .05f
@@ -220,13 +287,15 @@ class GlassTest {
         var cover by mutableStateOf(Color.White)
         var palette by mutableStateOf(day)
         var tier by mutableStateOf(GlassTier.Full)
-        val window = ImageComposeScene(width = 180, height = 64) {
+        val window = ImageComposeScene(width = 140, height = 64) {
             MaterialTheme(colorScheme = palette) {
                 val scene = rememberGlassScene(tier)
                 Box(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize().glassSource(scene, Color.White).drawBehind { drawRect(cover) })
-                    GlassFace(Modifier.offset(8.dp, 8.dp).size(96.dp, 48.dp), scene, GlassRole.Selection, CircleShape)
-                    GlassFace(Modifier.offset(120.dp, 8.dp).size(48.dp), scene, GlassRole.Control, CircleShape)
+                    Box(Modifier.offset(8.dp, 8.dp).size(104.dp, 48.dp)) {
+                        GlassFace(Modifier.matchParentSize(), scene, GlassRole.Floating, CircleShape)
+                        TabSelectionPill(Modifier.fillMaxSize().padding(4.dp), scene, lift = 0f)
+                    }
                 }
             }
         }
@@ -241,11 +310,9 @@ class GlassTest {
                     time += 16_000_000
                     window.render(time).use { image ->
                         Bitmap.makeFromImage(image).use { pixels ->
-                            val tab = Color(pixels.getColor(56, 32))
-                            val play = Color(pixels.getColor(144, 32))
-                            assertTrue(contrast(tab, scheme.secondary) >= 3f, "icon $tab on $color")
-                            assertTrue(contrast(tab, scheme.onPrimaryContainer) >= 4.5f, "label $tab on $color")
-                            assertTrue(contrast(play, scheme.onSurface) >= 3f, "play $play on $color")
+                            val tab = Color(pixels.getColor(60, 32))
+                            assertTrue(contrast(tab, scheme.secondary) >= 3f, "icon $tab on $color ($quality)")
+                            assertTrue(contrast(tab, scheme.onPrimaryContainer) >= 4.5f, "label $tab on $color ($quality)")
                         }
                     }
                 }

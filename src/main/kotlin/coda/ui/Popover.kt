@@ -44,16 +44,52 @@ internal class PopoverPosition(private val edge: Int, private val above: Boolean
     }
 }
 
-// The panel samples the composed main window, outside all overlays.
+internal class MenuPosition(
+    private val offset: IntOffset,
+    private val edge: Int,
+    private val onPlacement: (Boolean) -> Unit = {},
+) : PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection,
+                                   popupContentSize: IntSize): IntOffset {
+        val width = popupContentSize.width
+        val height = popupContentSize.height
+        val preferredX = if (layoutDirection == LayoutDirection.Ltr) anchorBounds.left + offset.x
+            else anchorBounds.right - width - offset.x
+        val fallbackX = if (layoutDirection == LayoutDirection.Ltr) anchorBounds.right - width - offset.x
+            else anchorBounds.left + offset.x
+        val belowY = anchorBounds.bottom + offset.y
+        val aboveY = anchorBounds.top - height - offset.y
+        val placedAbove = belowY + height > windowSize.height - edge && aboveY >= edge
+        onPlacement(placedAbove)
+        val x = when {
+            preferredX in edge..(windowSize.width - width - edge) -> preferredX
+            fallbackX in edge..(windowSize.width - width - edge) -> fallbackX
+            else -> preferredX
+        }
+        val y = if (placedAbove) aboveY else belowY
+        fun bounded(value: Int, available: Int) =
+            if (available < 2 * edge) available.coerceAtLeast(0) / 2 else value.coerceIn(edge, available - edge)
+        return IntOffset(bounded(x, windowSize.width - width), bounded(y, windowSize.height - height))
+    }
+}
+
+// The panel samples its assigned backdrop source, outside its own contents.
 @Composable
-internal fun FloatingPanel(modifier: Modifier, radius: Dp, elevation: Dp, content: @Composable () -> Unit) {
+internal fun FloatingPanel(
+    modifier: Modifier,
+    radius: Dp,
+    elevation: Dp,
+    scene: GlassScene = LocalPanelGlass.current,
+    role: GlassRole = if (elevation >= 20.dp) GlassRole.Panel else GlassRole.Menu,
+    content: @Composable () -> Unit,
+) {
     val shape = RoundedCornerShape(radius)
-    val role = if (elevation >= 20.dp) GlassRole.Panel else GlassRole.Menu
+    val border = if (scene.tier == GlassTier.Off) BorderStroke(1.dp, colors.outlineVariant.copy(.65f)) else null
     // The overlay's scrollable body must never be part of its optical layer.
-    Surface(modifier.shadow(elevation, shape, clip = false, ambientColor = Color.Black.copy(.30f),
-        spotColor = Color.Black.copy(.42f)), shape, Color.Transparent, contentColor = colors.onSurface) {
+    Surface(modifier.shadow(elevation, shape, clip = false, ambientColor = Color.Black.copy(.28f),
+        spotColor = Color.Black.copy(.38f)), shape, Color.Transparent, contentColor = colors.onSurface, border = border) {
         Box(propagateMinConstraints = true) {
-            GlassFace(Modifier.matchParentSize().graphicsLayer(), LocalPanelGlass.current, role, shape)
+            GlassFace(Modifier.matchParentSize().graphicsLayer(), scene, role, shape)
             content()
         }
     }
@@ -96,6 +132,6 @@ internal fun CodaPopover(width: Dp, dismiss: () -> Unit, above: Boolean = true, 
                     Key.DirectionDown -> focus.moveFocus(FocusDirection.Next)
                     else -> false
                 }
-            }, radius, 10.dp, content)
+            }, radius, 10.dp, content = content)
     }
 }

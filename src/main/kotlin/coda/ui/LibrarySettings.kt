@@ -26,7 +26,8 @@ internal fun Session.SyncSettings(syncDir: String) {
                 DriveState.CODE -> "待验证"
                 null -> ""
             })
-            Text("选择受信任的共享文件夹。手动同步会读写偏好、公开曲目的歌单、喜欢和播放历史。登录后可在同一账户的设备间接力播放队列。")
+            Text("选择受信任的共享文件夹。手动同步会按下方设置读写偏好、公开曲目的歌单、喜欢和播放历史。")
+            PreferenceNote("与 iPhone 同步时，两端选择同一 Coda 目录，按需开启插件订阅或安装包同步。接收插件后请审查安装。")
             if (syncDir.isNotBlank() && syncDir != ":icloud:") PreferenceNote(syncDir)
             PreferenceActions {
                 Pill("选择并同步", R.FolderOpen, true) {
@@ -54,9 +55,27 @@ internal fun Session.SyncSettings(syncDir: String) {
             else PreferenceNote("请先恢复或登录 iCloud 会话。")
         }
         settingGroup("接力播放") {
+            PreferenceNote("iPhone 的在线歌单由同一平台账号提供。原版 iPhone 接力要求两端登录同一网易云账号。仅支持公开曲目，不传本地文件。")
+            val enabled = "playback" !in library.snapshots.collectAsState().value.disabled
+            val playlists = library.state.collectAsState().value.playlists
+            if (syncDir.isNotBlank() && enabled && playlists.isNotEmpty() && (drive == null || drive == DriveState.ACTIVE)) {
+                Choices("发送歌单到 iPhone", playlists.map { list ->
+                    list.name to {
+                        ask("发送「${list.name}」的 ${list.songs.size} 首歌曲？",
+                            "将在共享目录中替换本机接力队列，不影响当前播放。请在下次同步前，用 iPhone 同步并接力播放。", "发送") {
+                            work("已发送，请在 iPhone 上同步并接力") { library.sharePlaylist(list, destination) }
+                        }
+                    }
+                })
+            }
             val devices = handoffDevices()
             if (devices.isEmpty()) Caption("暂无可接力设备")
-            devices.forEach { (id, label) -> HandoffRow(id, label) }
+            devices.forEach { (id, label) ->
+                HandoffRow(id, label)
+                Pill("将此队列存为歌单", enabled = busy == 0) {
+                    work { create(library.receive(id).queue.map { it.song }) }
+                }
+            }
         }
     }
 }

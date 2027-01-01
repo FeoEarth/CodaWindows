@@ -24,10 +24,14 @@ import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 
 @Composable
 internal fun detailColor(target: Color, duration: Int = 130): State<Color> =
@@ -285,23 +289,34 @@ internal fun CodaInput(value: String, onValueChange: (String) -> Unit, modifier:
 @Composable
 internal fun CodaMenu(expanded: Boolean, onDismissRequest: () -> Unit, modifier: Modifier = Modifier,
                       offset: DpOffset = DpOffset.Zero, content: @Composable ColumnScope.() -> Unit) {
+    if (!expanded) return
     // Compose Desktop sends preview keys to the owner window before the popup.
     // Dismiss this layer without forwarding Escape/shortcuts to its player or sheet.
-    // On low-power and raster paths keep small dropdowns opaque. A second
-    // window-sized recording is not worth it for a short list of choices.
-    val refract = expanded && LocalGlassTier.current == GlassTier.Full
-    if (expanded) ModalGate.Enter(onDismissRequest, backdrop = refract)
-    val light = colors.surface.luminance() > .5f
-    val shape = RoundedCornerShape(18.dp)
-    val glass = refract && LocalPanelGlass.current.layer != null
-    val fill = if (glass) Modifier.glassFill(LocalPanelGlass.current, GlassRole.Menu, shape) else Modifier
-    DropdownMenu(expanded,onDismissRequest,modifier.widthIn(min = 148.dp,max = 396.dp).then(fill),offset,
-        shape = shape,
-        containerColor = if (glass) Color.Transparent else lerp(colors.surface, colors.surfaceVariant, if (light) .22f else .64f),
-        tonalElevation = 0.dp, shadowElevation = 12.dp,
-        border = BorderStroke(1.dp, colors.onSurface.copy(if (light) .12f else .18f))) {
-        // The menu owns a separate surface, including its own control hints.
-        CompositionLocalProvider(LocalPlayerHints provides null) { content() }
+    val tier = LocalGlassTier.current
+    ModalGate.Enter(onDismissRequest, backdrop = tier != GlassTier.Off && tier != GlassTier.Still)
+    val density = LocalDensity.current
+    val edge = with(density) { 6.dp.roundToPx() }
+    val pxOffset = with(density) { IntOffset(offset.x.roundToPx(), offset.y.roundToPx()) }
+    var placedAbove by remember { mutableStateOf(false) }
+    val provider = remember(pxOffset, edge) { MenuPosition(pxOffset, edge) { placedAbove = it } }
+    Popup(provider, onDismissRequest, PopupProperties(focusable = true)) {
+        val focus = LocalFocusManager.current
+        FloatingPanel(Modifier.widthIn(min = 148.dp, max = 396.dp).then(modifier)
+            .presentLayer(above = placedAbove)
+            .onPreviewKeyEvent(ModalGate::handle).onPreviewKeyEvent {
+                if (it.type != KeyEventType.KeyDown) false
+                else when (it.key) {
+                    Key.DirectionUp -> focus.moveFocus(FocusDirection.Previous)
+                    Key.DirectionDown -> focus.moveFocus(FocusDirection.Next)
+                    else -> false
+                }
+            }, radius = 18.dp, elevation = 12.dp, role = GlassRole.Menu) {
+            val scroll = rememberScrollState()
+            Column(Modifier.width(IntrinsicSize.Max).verticalScroll(scroll).padding(vertical = 6.dp)) {
+                // The menu owns a separate surface, including its own control hints.
+                CompositionLocalProvider(LocalPlayerHints provides null) { content() }
+            }
+        }
     }
 }
 

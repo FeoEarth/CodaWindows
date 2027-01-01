@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package coda.ui
 
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.ui.draw.clipToBounds
@@ -289,6 +291,13 @@ internal fun lyricPointSize(width: Float, setting: Int): Float {
 internal fun lyricBlurAt(distance: Int, focused: Boolean, browsing: Boolean): Float =
     if (focused || browsing) 0f else minOf(3.5f, abs(distance) * .65f)
 
+internal fun lyricRowBlur(
+    distance: Int, focused: Boolean, browsing: Boolean, enabled: Boolean, software: Boolean,
+): Float = if (!enabled) 0f else minOf(if (software) 1.3f else 3.5f, lyricBlurAt(distance, focused, browsing))
+
+internal fun lyricBlurStep(blurDp: Float): Int =
+    if (blurDp > 0f) (blurDp * 10f).roundToInt().coerceAtLeast(0) else 0
+
 private fun Modifier.lyricMask(enabled: Boolean) = if (!enabled) this else graphicsLayer {
     compositingStrategy = CompositingStrategy.Offscreen
 }.drawWithCache {
@@ -403,8 +412,7 @@ private fun Session.LyricPaneContent(playback: Playback, split: Boolean) {
             val side = !full
             val anchor = if (side) .5f else lyricAnchor
             val base = if (side) 16f else lyricPointSize(maxWidth.value, lyricSize)
-            // Keep the visible portion crisp during manual and automatic scrolling.
-            val soften = !side && allowBlur && !dragging && !browsing && !movement.moving
+            val blurEnabled = !side && allowBlur
             if (lines.isEmpty()) {
                 val plain = t.plain?.takeIf(String::isNotBlank)
                 key(t.songKey, plain) {
@@ -453,18 +461,30 @@ private fun Session.LyricPaneContent(playback: Playback, split: Boolean) {
                         val focused = index in voices
                         val confirmed = press?.index == index
                         val bright = focused || confirmed
-                        val opacity = if (side && !bright && !browsing && !contrast) .62f else lyricOpacityAt(index - active, bright, browsing || contrast)
+                        val manualScroll = browsing || dragging
+                        val opacity = if (side && !bright && !manualScroll && !contrast) .62f
+                            else lyricOpacityAt(index - follow, bright, manualScroll || contrast)
                         val transition = if (economical) tween<Float>(180) else spring(.9f, 100f)
                         val fade = animateFloatAsState(opacity, if (confirmed) tween(0) else transition)
                         val flipped = line.agent?.flipped == true
                         val align = if (flipped) TextAlign.Right else TextAlign.Left
                         // Stable font metrics keep long lines from rewrapping on each beat.
                         val size = if (line.background) maxOf(12f, (base * .62f).roundToInt().toFloat()) else base
-                        val scale = animateFloatAsState(if (bright || browsing) 1f else .98f, transition)
-                        val blurDp = if (soften) minOf(if (software) 1.3f else 3.5f,
-                            lyricBlurAt(index - active, bright, browsing)) else 0f
-                        val quantizedBlur = if (blurDp > 0f) (blurDp * 2f).roundToInt() else 0
-                        val softRadius = if (software) quantizedBlur * .5f else 0f
+                        val scale = animateFloatAsState(if (bright || manualScroll) 1f else .98f, transition)
+                        // Keep depth blur across automatic line changes and ease radius changes in the layer.
+                        val targetBlur = lyricRowBlur(index - follow, bright, manualScroll, blurEnabled, software)
+                        val blurMotion = detailMotion
+                        val blur = if (software) rememberUpdatedState(targetBlur) else animateFloatAsState(
+                            targetBlur,
+                            when {
+                                !blurMotion -> snap()
+                                confirmed -> tween(120, easing = FastOutSlowInEasing)
+                                manualScroll -> tween(220, easing = FastOutSlowInEasing)
+                                else -> tween(320, easing = FastOutSlowInEasing)
+                            },
+                            visibilityThreshold = .05f,
+                        )
+                        val softRadius = if (software && targetBlur > 0f) (targetBlur * 2f).roundToInt() * .5f else 0f
                         Column(Modifier.fillMaxWidth().graphicsLayer {
                             // Opacity must apply to the blurred result as one layer.
                             // Modulating individual draws leaves nested Skia text layers bright.
@@ -474,9 +494,12 @@ private fun Session.LyricPaneContent(playback: Playback, split: Boolean) {
                             scaleX = scale.value
                             scaleY = scale.value
                             transformOrigin = TransformOrigin(if (flipped) 1f else 0f, .5f)
-                            renderEffect = if (!software && quantizedBlur > 0) {
-                                val px = (quantizedBlur * .5f).dp.toPx()
-                                blurEffects.getOrPut(quantizedBlur) { BlurEffect(px, px, TileMode.Clamp) }
+                            renderEffect = if (!software) {
+                                val step = lyricBlurStep(blur.value)
+                                if (step > 0) {
+                                    val px = (step * .1f).dp.toPx()
+                                    blurEffects.getOrPut(step) { BlurEffect(px, px, TileMode.Clamp) }
+                                } else null
                             } else null
                         }
                             .semantics { selected = focused }.clip(small)
